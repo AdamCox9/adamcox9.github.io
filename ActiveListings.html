@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PancakeSwap NFT V1 Active Listings Lookup</title>
-  <!-- Reliable UMD bundle avoids esm.sh CORS/module resolution errors on GitHub Pages -->
   <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"></script>
   <style>
     body {
@@ -88,12 +87,11 @@
   <script>
     const MARKETPLACE_ADDRESS = "0x17539cca21c7933df5c980172d22659b8c345c5a";
 
-    // Browser CORS-friendly BSC RPC endpoints ordered by reliability
     const RPC_ENDPOINTS = [
+      "https://bsc-dataseed1.binance.org/",
+      "https://bsc-dataseed2.defibit.io/",
+      "https://bsc-dataseed1.ninicoin.io/",
       "https://bsc.drpc.org",
-      "https://bsc-dataseed1.binance.org",
-      "https://bsc-dataseed2.defibit.io",
-      "https://bsc-dataseed1.ninicoin.io",
       "https://1rpc.io/bnb"
     ];
 
@@ -102,30 +100,52 @@
       "function viewAsksByCollectionAndSeller(address collection, address seller, uint256 cursor, uint256 size) external view returns (uint256[] tokenIds, tuple(address seller, uint256 price)[] askInfo, uint256 nextCursor)"
     ];
 
-    // Pick the first RPC endpoint that passes a browser CORS blockNumber check
-    async function getWorkingContract(onProgress) {
+    // Build a clean FetchRequest without extra headers that trigger 400s on public RPC proxies
+    function createCleanProvider(url) {
       const bscNetwork = ethers.Network.from({ name: "binance", chainId: 56 });
+      const req = new ethers.FetchRequest(url);
+      req.setHeader("Content-Type", "application/json");
+      req.referrerPolicy = "no-referrer";
 
+      return new ethers.JsonRpcProvider(req, bscNetwork, {
+        staticNetwork: bscNetwork,
+        batchMaxCount: 1
+      });
+    }
+
+    async function getWorkingContract(onProgress) {
+      // 1. Prefer injected wallet RPC if user is already on BSC (Chain ID 56 / 0x38)
+      if (window.ethereum) {
+        try {
+          const chainId = await window.ethereum.request({ method: "eth_chainId" });
+          if (chainId === "0x38") {
+            onProgress("Connected via browser wallet RPC...");
+            const browserProvider = new ethers.BrowserProvider(window.ethereum);
+            return new ethers.Contract(MARKETPLACE_ADDRESS, MARKETPLACE_ABI, browserProvider);
+          }
+        } catch (_) {}
+      }
+
+      // 2. Otherwise test clean public RPC endpoints with an actual eth_call
       for (const url of RPC_ENDPOINTS) {
         try {
-          onProgress(`Connecting to ${url}...`);
-          const provider = new ethers.JsonRpcProvider(url, bscNetwork, {
-            staticNetwork: bscNetwork,
-            batchMaxCount: 1 // Disable JSON-RPC batching, which some public nodes reject via CORS
-          });
-          await provider.getBlockNumber();
-          return new ethers.Contract(MARKETPLACE_ADDRESS, MARKETPLACE_ABI, provider);
+          onProgress(`Testing RPC: ${url}...`);
+          const provider = createCleanProvider(url);
+          const market = new ethers.Contract(MARKETPLACE_ADDRESS, MARKETPLACE_ABI, provider);
+          // Test viewCollections(0, 1) directly so we know eth_call works on this node
+          await market.viewCollections(0n, 1n);
+          return market;
         } catch (err) {
-          console.warn(`RPC failed (${url}):`, err);
+          console.warn(`RPC rejected eth_call (${url}):`, err);
         }
       }
-      throw new Error("All public BSC RPC endpoints blocked the browser request (CORS or network error).");
+      throw new Error("No public BSC RPC accepted the contract read call (HTTP 400/CORS).");
     }
 
     async function getAllCollections(market) {
       const allCollections = [];
       let cursor = 0n;
-      const pageSize = 100n;
+      const pageSize = 25n; // Smaller page size keeps eth_call gas/payload light
 
       while (true) {
         const [collections, nextCursor] = await market.viewCollections(cursor, pageSize);
@@ -138,9 +158,6 @@
     }
 
     async function getActiveListings(sellerAddress, onProgress = () => {}) {
-      if (!window.ethers) {
-        throw new Error("ethers.js failed to load from CDN.");
-      }
       if (!ethers.isAddress(sellerAddress)) {
         throw new Error("Invalid BNB Chain wallet address.");
       }
@@ -152,7 +169,7 @@
       const collections = await getAllCollections(market);
 
       const activeListings = [];
-      const CONCURRENCY = 3; // Gentle concurrency for browser public RPC limits
+      const CONCURRENCY = 2;
 
       for (let i = 0; i < collections.length; i += CONCURRENCY) {
         onProgress(`Scanning collections ${i + 1}–${Math.min(i + CONCURRENCY, collections.length)} of ${collections.length}...`);
@@ -161,7 +178,7 @@
         await Promise.all(
           batch.map(async (collection) => {
             let cursor = 0n;
-            const size = 100n;
+            const size = 50n;
 
             while (true) {
               try {
@@ -196,7 +213,6 @@
       return activeListings;
     }
 
-    // Wire up UI
     const walletInput = document.getElementById("walletInput");
     const searchBtn = document.getElementById("searchBtn");
     const statusEl = document.getElementById("status");
