@@ -472,4 +472,200 @@
 
           const json = await res.json();
           if (json.result && json.result !== "0x") {
-            return
+            return json.result;
+          }
+        } catch (_) {}
+      }
+      throw new Error("All public BSC RPC nodes returned 429 or failed. Wait 10 seconds and retry.");
+    }
+
+    async function getAllCollections(onProgress) {
+      try {
+        const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
+        if (cached && Array.isArray(cached.items) && cached.items.length > 0 && Date.now() - cached.ts < 86400000) {
+          return cached.items;
+        }
+      } catch (_) {}
+
+      const allCollections = [];
+      let cursor = 0n;
+      const pageSize = 50n;
+
+      while (true) {
+        onProgress(`Loading marketplace collections (offset ${cursor})...`);
+        try {
+          const callData = marketIface.encodeFunctionData("viewCollections", [cursor, pageSize]);
+          const rawResult = await rpcEthCall(MARKETPLACE_ADDRESS, callData, onProgress);
+          const [collections, nextCursor] = marketIface.decodeFunctionResult("viewCollections", rawResult);
+
+          if (!collections || collections.length === 0) break;
+          allCollections.push(...collections);
+
+          if (collections.length < Number(pageSize) || nextCursor === 0n) break;
+          cursor = nextCursor;
+          await sleep(350);
+        } catch (err) {
+          if (allCollections.length > 0) break;
+          throw err;
+        }
+      }
+
+      try {
+        localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), items: allCollections }));
+      } catch (_) {}
+
+      return allCollections;
+    }
+
+    async function getActiveListings(sellerAddress, onProgress = () => {}) {
+      if (!ethers.isAddress(sellerAddress)) {
+        throw new Error("Invalid BNB Chain wallet address.");
+      }
+
+      const normalizedSeller = ethers.getAddress(sellerAddress);
+      const collections = await getAllCollections(onProgress);
+
+      onProgress(`Checking ${collections.length} collections in 1 batched Multicall3 request...`);
+
+      const calls = collections.map((collection) => ({
+        target: MARKETPLACE_ADDRESS,
+        allowFailure: true,
+        callData: marketIface.encodeFunctionData("viewAsksByCollectionAndSeller", [
+          collection,
+          normalizedSeller,
+          0n,
+          100n
+        ])
+      }));
+
+      const mcData = multicallIface.encodeFunctionData("aggregate3", [calls]);
+      const mcRaw = await rpcEthCall(MULTICALL3_ADDRESS, mcData, onProgress);
+      const [results] = multicallIface.decodeFunctionResult("aggregate3", mcRaw);
+
+      const activeListings = [];
+
+      for (let i = 0; i < results.length; i++) {
+        const { success, returnData } = results[i];
+        if (!success || !returnData || returnData === "0x") continue;
+
+        const collection = collections[i];
+        const [tokenIds, askInfo, nextCursor] = marketIface.decodeFunctionResult(
+          "viewAsksByCollectionAndSeller",
+          returnData
+        );
+
+        for (let j = 0; j < tokenIds.length; j++) {
+          activeListings.push({
+            collection,
+            tokenId: tokenIds[j].toString(),
+            priceWei: askInfo[j].price.toString(),
+            priceBnb: ethers.formatEther(askInfo[j].price)
+          });
+        }
+
+        let extraCursor = nextCursor;
+        while (tokenIds.length === 100 && extraCursor !== 0n) {
+          await sleep(400);
+          try {
+            const pageData = marketIface.encodeFunctionData("viewAsksByCollectionAndSeller", [
+              collection,
+              normalizedSeller,
+              extraCursor,
+              100n
+            ]);
+            const pageRaw = await rpcEthCall(MARKETPLACE_ADDRESS, pageData, onProgress);
+            const [moreIds, moreAsks, nextC] = marketIface.decodeFunctionResult(
+              "viewAsksByCollectionAndSeller",
+              pageRaw
+            );
+            if (!moreIds || moreIds.length === 0) break;
+            for (let j = 0; j < moreIds.length; j++) {
+              activeListings.push({
+                collection,
+                tokenId: moreIds[j].toString(),
+                priceWei: moreAsks[j].price.toString(),
+                priceBnb: ethers.formatEther(moreAsks[j].price)
+              });
+            }
+            if (moreIds.length < 100 || nextC === 0n) break;
+            extraCursor = nextC;
+          } catch (_) {
+            break;
+          }
+        }
+      }
+
+      return activeListings;
+    }
+
+    function copyText(text, btn) {
+      navigator.clipboard.writeText(text).then(() => {
+        const orig = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = orig; }, 1200);
+      });
+    }
+
+    const walletInput = document.getElementById("walletInput");
+    const searchBtn = document.getElementById("searchBtn");
+    const statusEl = document.getElementById("status");
+    const resultsEl = document.getElementById("results");
+
+    searchBtn.addEventListener("click", async () => {
+      const address = walletInput.value.trim();
+      resultsEl.innerHTML = "";
+      statusEl.classList.remove("error");
+      searchBtn.disabled = true;
+
+      try {
+        const listings = await getActiveListings(address, (msg) => {
+          statusEl.textContent = msg;
+        });
+
+        statusEl.textContent = `Found ${listings.length} active listing(s).`;
+
+        if (listings.length === 0) {
+          resultsEl.innerHTML = "<p>No active orders found for this address.</p>";
+          return;
+        }
+
+        const rows = listings
+          .map(
+            (item) => `
+            <tr>
+              <td class="mono">
+                ${item.collection}
+                <button class="copy-btn" onclick="copyText('${item.collection}', this)">Copy</button>
+              </td>
+              <td class="mono">
+                ${item.tokenId}
+                <button class="copy-btn" onclick="copyText('${item.tokenId}', this)">Copy</button>
+              </td>
+              <td>${item.priceBnb} BNB</td>
+            </tr>`
+          )
+          .join("");
+
+        resultsEl.innerHTML = `
+          <table>
+            <thead>
+              <tr>
+                <th>Collection Address</th>
+                <th>Token ID</th>
+                <th>Ask Price</th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        `;
+      } catch (err) {
+        console.error(err);
+        statusEl.classList.add("error");
+        statusEl.textContent = `Error: ${err.shortMessage || err.message}`;
+      } finally {
+        searchBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
