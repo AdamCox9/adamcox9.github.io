@@ -74,7 +74,7 @@
 </head>
 <body>
   <h2>PancakeSwap NFT V1 Active Listings</h2>
-  <p>Enter a BNB Chain wallet address to query live ask orders directly from the marketplace contract.</p>
+  <p>Enter a BNB Chain wallet address to query live ask orders using Multicall3 (2 total RPC calls).</p>
 
   <div class="controls">
     <input id="walletInput" type="text" placeholder="0xYourWalletAddress..." />
@@ -86,13 +86,15 @@
 
   <script>
     const MARKETPLACE_ADDRESS = "0x17539cca21c7933df5c980172d22659b8c345c5a";
+    const MULTICALL3_ADDRESS = "0xcA11bde05977b3631167028862bE2a173976CA11";
+    const CACHE_KEY = "pcs_v1_collections_cache";
 
     const RPC_ENDPOINTS = [
+      "https://bsc.drpc.org",
       "https://bsc-dataseed1.binance.org/",
       "https://bsc-dataseed2.defibit.io/",
       "https://bsc-dataseed1.ninicoin.io/",
-      "https://bsc.drpc.org",
-      "https://1rpc.io/bnb"
+      "https://public-bsc.nownodes.io"
     ];
 
     const MARKETPLACE_ABI = [
@@ -100,59 +102,97 @@
       "function viewAsksByCollectionAndSeller(address collection, address seller, uint256 cursor, uint256 size) external view returns (uint256[] tokenIds, tuple(address seller, uint256 price)[] askInfo, uint256 nextCursor)"
     ];
 
-    // Build a clean FetchRequest without extra headers that trigger 400s on public RPC proxies
-    function createCleanProvider(url) {
-      const bscNetwork = ethers.Network.from({ name: "binance", chainId: 56 });
-      const req = new ethers.FetchRequest(url);
-      req.setHeader("Content-Type", "application/json");
-      req.referrerPolicy = "no-referrer";
+    const MULTICALL3_ABI = [
+      "function aggregate3(tuple(address target, bool allowFailure, bytes callData)[] calls) external view returns (tuple(bool success, bytes returnData)[] returnData)"
+    ];
 
-      return new ethers.JsonRpcProvider(req, bscNetwork, {
-        staticNetwork: bscNetwork,
-        batchMaxCount: 1
-      });
-    }
+    const marketIface = new ethers.Interface(MARKETPLACE_ABI);
+    const multicallIface = new ethers.Interface(MULTICALL3_ABI);
 
-    async function getWorkingContract(onProgress) {
-      // 1. Prefer injected wallet RPC if user is already on BSC (Chain ID 56 / 0x38)
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    // Sends a single raw eth_call with automatic 429 backoff and endpoint rotation
+    async function rpcEthCall(to, data, onProgress) {
+      // 1. Use connected wallet's BSC RPC if available
       if (window.ethereum) {
         try {
           const chainId = await window.ethereum.request({ method: "eth_chainId" });
           if (chainId === "0x38") {
-            onProgress("Connected via browser wallet RPC...");
-            const browserProvider = new ethers.BrowserProvider(window.ethereum);
-            return new ethers.Contract(MARKETPLACE_ADDRESS, MARKETPLACE_ABI, browserProvider);
+            return await window.ethereum.request({
+              method: "eth_call",
+              params: [{ to, data }, "latest"]
+            });
           }
         } catch (_) {}
       }
 
-      // 2. Otherwise test clean public RPC endpoints with an actual eth_call
-      for (const url of RPC_ENDPOINTS) {
+      // 2. Rotate across public RPCs with exponential backoff on HTTP 429
+      let delayMs = 800;
+      for (let attempt = 0; attempt < RPC_ENDPOINTS.length * 2; attempt++) {
+        const url = RPC_ENDPOINTS[attempt % RPC_ENDPOINTS.length];
         try {
-          onProgress(`Testing RPC: ${url}...`);
-          const provider = createCleanProvider(url);
-          const market = new ethers.Contract(MARKETPLACE_ADDRESS, MARKETPLACE_ABI, provider);
-          // Test viewCollections(0, 1) directly so we know eth_call works on this node
-          await market.viewCollections(0n, 1n);
-          return market;
-        } catch (err) {
-          console.warn(`RPC rejected eth_call (${url}):`, err);
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            referrerPolicy: "no-referrer",
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "eth_call",
+              params: [{ to, data }, "latest"]
+            })
+          });
+
+          if (res.status === 429) {
+            onProgress(`Rate limited (429) on ${new URL(url).hostname}, backing off ${delayMs}ms...`);
+            await sleep(delayMs);
+            delayMs = Math.min(delayMs * 1.5, 4000);
+            continue;
+          }
+
+          if (!res.ok) {
+            continue;
+          }
+
+          const json = await res.json();
+          if (json.result && json.result !== "0x") {
+            return json.result;
+          }
+        } catch (_) {
+          // Try next endpoint
         }
       }
-      throw new Error("No public BSC RPC accepted the contract read call (HTTP 400/CORS).");
+      throw new Error("All public BSC RPC nodes returned 429 or failed. Wait 10 seconds and retry.");
     }
 
-    async function getAllCollections(market) {
+    async function getAllCollections(onProgress) {
+      // Check browser localStorage cache first (saves 1 RPC call per search)
+      try {
+        const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
+        if (cached && Array.isArray(cached.items) && cached.items.length > 0 && Date.now() - cached.ts < 86400000) {
+          return cached.items;
+        }
+      } catch (_) {}
+
       const allCollections = [];
       let cursor = 0n;
-      const pageSize = 25n; // Smaller page size keeps eth_call gas/payload light
+      const pageSize = 50n;
 
       while (true) {
-        const [collections, nextCursor] = await market.viewCollections(cursor, pageSize);
+        onProgress(`Loading marketplace collections (offset ${cursor})...`);
+        const callData = marketIface.encodeFunctionData("viewCollections", [cursor, pageSize]);
+        const rawResult = await rpcEthCall(MARKETPLACE_ADDRESS, callData, onProgress);
+        const [collections, nextCursor] = marketIface.decodeFunctionResult("viewCollections", rawResult);
+
         allCollections.push(...collections);
         if (collections.length < Number(pageSize) || nextCursor === 0n) break;
         cursor = nextCursor;
+        await sleep(350);
       }
+
+      try {
+        localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), items: allCollections }));
+      } catch (_) {}
 
       return allCollections;
     }
@@ -163,51 +203,73 @@
       }
 
       const normalizedSeller = ethers.getAddress(sellerAddress);
-      const market = await getWorkingContract(onProgress);
+      const collections = await getAllCollections(onProgress);
 
-      onProgress("Fetching whitelisted collections from marketplace...");
-      const collections = await getAllCollections(market);
+      onProgress(`Checking ${collections.length} collections in 1 batched Multicall3 request...`);
+
+      // Build Multicall3 payload to query every collection in a SINGLE RPC request
+      const calls = collections.map((collection) => ({
+        target: MARKETPLACE_ADDRESS,
+        allowFailure: true,
+        callData: marketIface.encodeFunctionData("viewAsksByCollectionAndSeller", [
+          collection,
+          normalizedSeller,
+          0n,
+          100n
+        ])
+      }));
+
+      const mcData = multicallIface.encodeFunctionData("aggregate3", [calls]);
+      const mcRaw = await rpcEthCall(MULTICALL3_ADDRESS, mcData, onProgress);
+      const [results] = multicallIface.decodeFunctionResult("aggregate3", mcRaw);
 
       const activeListings = [];
-      const CONCURRENCY = 2;
 
-      for (let i = 0; i < collections.length; i += CONCURRENCY) {
-        onProgress(`Scanning collections ${i + 1}–${Math.min(i + CONCURRENCY, collections.length)} of ${collections.length}...`);
-        const batch = collections.slice(i, i + CONCURRENCY);
+      for (let i = 0; i < results.length; i++) {
+        const { success, returnData } = results[i];
+        if (!success || !returnData || returnData === "0x") continue;
 
-        await Promise.all(
-          batch.map(async (collection) => {
-            let cursor = 0n;
-            const size = 50n;
-
-            while (true) {
-              try {
-                const [tokenIds, askInfo, nextCursor] =
-                  await market.viewAsksByCollectionAndSeller(
-                    collection,
-                    normalizedSeller,
-                    cursor,
-                    size
-                  );
-
-                for (let j = 0; j < tokenIds.length; j++) {
-                  activeListings.push({
-                    collection,
-                    tokenId: tokenIds[j].toString(),
-                    priceWei: askInfo[j].price.toString(),
-                    priceBnb: ethers.formatEther(askInfo[j].price)
-                  });
-                }
-
-                if (tokenIds.length < Number(size) || nextCursor === 0n) break;
-                cursor = nextCursor;
-              } catch (err) {
-                console.warn(`Skipped collection ${collection}:`, err);
-                break;
-              }
-            }
-          })
+        const collection = collections[i];
+        const [tokenIds, askInfo, nextCursor] = marketIface.decodeFunctionResult(
+          "viewAsksByCollectionAndSeller",
+          returnData
         );
+
+        for (let j = 0; j < tokenIds.length; j++) {
+          activeListings.push({
+            collection,
+            tokenId: tokenIds[j].toString(),
+            priceWei: askInfo[j].price.toString(),
+            priceBnb: ethers.formatEther(askInfo[j].price)
+          });
+        }
+
+        // Handle rare edge case where a single wallet has >100 listings in one collection
+        let extraCursor = nextCursor;
+        while (tokenIds.length === 100 && extraCursor !== 0n) {
+          await sleep(400);
+          const pageData = marketIface.encodeFunctionData("viewAsksByCollectionAndSeller", [
+            collection,
+            normalizedSeller,
+            extraCursor,
+            100n
+          ]);
+          const pageRaw = await rpcEthCall(MARKETPLACE_ADDRESS, pageData, onProgress);
+          const [moreIds, moreAsks, nextC] = marketIface.decodeFunctionResult(
+            "viewAsksByCollectionAndSeller",
+            pageRaw
+          );
+          for (let j = 0; j < moreIds.length; j++) {
+            activeListings.push({
+              collection,
+              tokenId: moreIds[j].toString(),
+              priceWei: moreAsks[j].price.toString(),
+              priceBnb: ethers.formatEther(moreAsks[j].price)
+            });
+          }
+          if (moreIds.length < 100 || nextC === 0n) break;
+          extraCursor = nextC;
+        }
       }
 
       return activeListings;
