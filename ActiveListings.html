@@ -165,37 +165,45 @@
       throw new Error("All public BSC RPC nodes returned 429 or failed. Wait 10 seconds and retry.");
     }
 
-    async function getAllCollections(onProgress) {
-      // Check browser localStorage cache first (saves 1 RPC call per search)
-      try {
-        const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
-        if (cached && Array.isArray(cached.items) && cached.items.length > 0 && Date.now() - cached.ts < 86400000) {
-          return cached.items;
-        }
-      } catch (_) {}
-
-      const allCollections = [];
-      let cursor = 0n;
-      const pageSize = 50n;
-
-      while (true) {
-        onProgress(`Loading marketplace collections (offset ${cursor})...`);
-        const callData = marketIface.encodeFunctionData("viewCollections", [cursor, pageSize]);
-        const rawResult = await rpcEthCall(MARKETPLACE_ADDRESS, callData, onProgress);
-        const [collections, nextCursor] = marketIface.decodeFunctionResult("viewCollections", rawResult);
-
-        allCollections.push(...collections);
-        if (collections.length < Number(pageSize) || nextCursor === 0n) break;
-        cursor = nextCursor;
-        await sleep(350);
-      }
-
-      try {
-        localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), items: allCollections }));
-      } catch (_) {}
-
-      return allCollections;
+async function getAllCollections(onProgress) {
+  try {
+    const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
+    if (cached && Array.isArray(cached.items) && cached.items.length > 0 && Date.now() - cached.ts < 86400000) {
+      return cached.items;
     }
+  } catch (_) {}
+
+  const allCollections = [];
+  let cursor = 0n;
+  const pageSize = 50n;
+
+  while (true) {
+    onProgress(`Loading marketplace collections (offset ${cursor})...`);
+    try {
+      const callData = marketIface.encodeFunctionData("viewCollections", [cursor, pageSize]);
+      const rawResult = await rpcEthCall(MARKETPLACE_ADDRESS, callData, onProgress);
+      const [collections, nextCursor] = marketIface.decodeFunctionResult("viewCollections", rawResult);
+
+      if (!collections || collections.length === 0) break;
+      allCollections.push(...collections);
+
+      // Stop immediately when fewer items than pageSize are returned (we reached the end)
+      if (collections.length < Number(pageSize) || nextCursor === 0n) break;
+      cursor = nextCursor;
+      await sleep(350);
+    } catch (err) {
+      // Contract panics with Panic(0x11) if cursor == total collections; safe to stop if we already fetched items
+      if (allCollections.length > 0) break;
+      throw err;
+    }
+  }
+
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), items: allCollections }));
+  } catch (_) {}
+
+  return allCollections;
+}
 
     async function getActiveListings(sellerAddress, onProgress = () => {}) {
       if (!ethers.isAddress(sellerAddress)) {
