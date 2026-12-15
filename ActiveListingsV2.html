@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pancake Bunny &amp; NFT V1 Active Listings Lookup</title>
+  <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"></script>
+  <style>
+    :root {
+      --bg-cream: #FAF9FA;
+      --bg-gradient-top: #E5FDFF;
+      --bg-gradient-bottom: #F3EFFF;
+      --card-bg: #FFFFFF;
+      --border-pastel: #E7E3EB;
+      --text-dark: #280D5F;
+      --text-muted: #7A6EAA;
+      --bunny-cyan: #1FC7D4;
+      --bunny-cyan-hover: #19B0BC;
+      --bunny-pink: #ED4B9E;
+      --syrup-gold: #FFB237;
+      --syrup-gold-soft: #FFF8EB;
+      --bscscan-blue: #0784C3;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Kanit', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      margin: 0;
+      padding: 2rem 1rem 4rem;
+      min-height: 100vh;
+      background: linear-gradient(139.73deg, var(--bg-gradient-top) 0%, var(--bg-gradient-bottom) 100%);
+      color: var(--text-dark);
+    }
+
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+    }
+
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--border-pastel);
+      border-bottom: 3px solid var(--border-pastel);
+      border-radius: 24px;
+      padding: 1.75rem;
+      margin-bottom: 1.5rem;
+      box-shadow: 0 4px 16px rgba(40, 13, 95, 0.05);
+    }
+
+    .header-badge {
+      display: inline-block;
+      background: var(--syrup-gold-soft);
+      color: #B26A00;
+      border: 1px solid var(--syrup-gold);
+      font-size: 0.78rem;
+      font-weight: 700;
+      padding: 0.25rem 0.75rem;
+      border-radius: 999px;
+      margin-bottom: 0.5rem;
+      letter-spacing: 0.02em;
+    }
+
+    h1 {
+      margin: 0 0 0.4rem;
+      font-size: 1.65rem;
+      color: var(--text-dark);
+    }
+
+    h2 {
+      margin: 0 0 0.75rem;
+      font-size: 1.2rem;
+      color: var(--text-dark);
+    }
+
+    p {
+      margin: 0 0 1rem;
+      color: var(--text-muted);
+      line-height: 1.5;
+    }
+
+    .controls {
+      display: flex;
+      gap: 0.65rem;
+      margin-bottom: 1rem;
+      flex-wrap: wrap;
+    }
+
+    input {
+      flex: 1;
+      min-width: 240px;
+      padding: 0.75rem 1rem;
+      border-radius: 16px;
+      border: 1px solid #D7CAEC;
+      background: #EEEAF4;
+      color: var(--text-dark);
+      font-family: monospace;
+      font-size: 0.95rem;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+
+    input:focus {
+      border-color: var(--bunny-pink);
+      box-shadow: 0 0 0 3px rgba(237, 75, 158, 0.18);
+      background: #FFFFFF;
+    }
+
+    button.primary-btn {
+      padding: 0.75rem 1.4rem;
+      border-radius: 16px;
+      border: none;
+      border-bottom: 2px solid rgba(0, 0, 0, 0.15);
+      background: var(--bunny-cyan);
+      color: #FFFFFF;
+      font-weight: 700;
+      font-size: 0.95rem;
+      cursor: pointer;
+      transition: background 0.15s, transform 0.1s;
+    }
+
+    button.primary-btn:hover:not(:disabled) {
+      background: var(--bunny-cyan-hover);
+    }
+
+    button.primary-btn:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    #status {
+      color: var(--text-muted);
+      font-size: 0.9rem;
+      font-weight: 600;
+      word-break: break-word;
+    }
+
+    .error {
+      color: #D9306E !important;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 1rem;
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid var(--border-pastel);
+    }
+
+    th, td {
+      text-align: left;
+      padding: 0.85rem 1rem;
+      border-bottom: 1px solid var(--border-pastel);
+      font-size: 0.88rem;
+      vertical-align: middle;
+    }
+
+    th {
+      background: #F6F4FA;
+      color: var(--text-muted);
+      font-weight: 700;
+      text-transform: uppercase;
+      font-size: 0.75rem;
+      letter-spacing: 0.04em;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    tr:hover td {
+      background: #FCFBFE;
+    }
+
+    .mono {
+      font-family: monospace;
+    }
+
+    .collection-cell {
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+    }
+
+    .collection-name {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-weight: 700;
+      font-size: 0.92rem;
+      color: var(--text-dark);
+    }
+
+    .collection-tag {
+      display: inline-block;
+      background: #FCEBF4;
+      color: var(--bunny-pink);
+      border: 1px solid #F7C6E0;
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 0.1rem 0.45rem;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .collection-addr-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      color: var(--text-muted);
+      font-size: 0.82rem;
+    }
+
+    .copy-btn {
+      padding: 0.2rem 0.55rem;
+      font-size: 0.75rem;
+      font-weight: 700;
+      border-radius: 8px;
+      border: 1px solid #D7CAEC;
+      background: #F6F4FA;
+      color: var(--text-dark);
+      cursor: pointer;
+    }
+
+    .copy-btn:hover {
+      background: var(--bunny-pink);
+      color: #FFFFFF;
+      border-color: var(--bunny-pink);
+    }
+
+    /* Manual BscScan Guide Styling */
+    .steps-list {
+      margin: 0.5rem 0 1.25rem;
+      padding-left: 1.35rem;
+      color: var(--text-dark);
+      line-height: 1.65;
+    }
+
+    .steps-list li {
+      margin-bottom: 0.55rem;
+    }
+
+    .steps-list a {
+      color: var(--bunny-pink);
+      font-weight: 700;
+      text-decoration: none;
+    }
+
+    .steps-list a:hover {
+      text-decoration: underline;
+    }
+
+    /* Visual Replica of BscScan Function 4 */
+    .bscscan-mockup {
+      background: #FFFFFF;
+      border: 1px solid #DCE0E5;
+      border-radius: 12px;
+      padding: 1.25rem;
+      font-family: system-ui, -apple-system, sans-serif;
+      color: #212529;
+      margin-top: 1rem;
+    }
+
+    .bscscan-header {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      font-size: 0.95rem;
+      font-weight: 600;
+      padding-bottom: 0.85rem;
+      border-bottom: 1px solid #E9ECEF;
+      margin-bottom: 0.85rem;
+    }
+
+    .bscscan-sig {
+      color: #6C757D;
+      font-weight: 400;
+      font-family: monospace;
+    }
+
+    .bscscan-pill {
+      background: #F8F9FA;
+      border: 1px solid #DEE2E6;
+      border-radius: 6px;
+      padding: 0.15rem 0.5rem;
+      font-size: 0.8rem;
+      font-family: monospace;
+      color: #495057;
+    }
+
+    .bscscan-sub {
+      font-weight: 600;
+      font-size: 0.9rem;
+      margin-bottom: 0.75rem;
+    }
+
+    .bscscan-field-group {
+      margin-bottom: 0.85rem;
+    }
+
+    .bscscan-label {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-bottom: 0.35rem;
+    }
+
+    .bscscan-type {
+      background: #F8F9FA;
+      border: 1px solid #DEE2E6;
+      border-radius: 4px;
+      padding: 0.05rem 0.35rem;
+      font-size: 0.75rem;
+      font-family: monospace;
+      color: #6C757D;
+    }
+
+    .bscscan-input-box {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border: 1px solid #CED4DA;
+      border-radius: 6px;
+      padding: 0.45rem 0.65rem;
+      background: #F8F9FA;
+      color: #6C757D;
+      font-size: 0.85rem;
+      font-family: monospace;
+    }
+
+    .bscscan-tag-btn {
+      background: #FFFFFF;
+      border: 1px solid #CED4DA;
+      border-radius: 4px;
+      padding: 0.15rem 0.45rem;
+      font-size: 0.75rem;
+      color: #495057;
+      font-family: system-ui, sans-serif;
+    }
+
+    .bscscan-hint {
+      font-size: 0.78rem;
+      color: #6C757D;
+      margin-top: 0.25rem;
+    }
+
+    .bscscan-write-btn {
+      display: inline-block;
+      background: var(--bscscan-blue);
+      color: #FFFFFF;
+      font-size: 0.85rem;
+      font-weight: 600;
+      padding: 0.45rem 0.9rem;
+      border-radius: 6px;
+      margin-top: 0.25rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Lookup Card -->
+    <div class="card">
+      <span class="header-badge">PancakeSwap NFT Market V1 Recovery</span>
+      <h1>Active NFT Listings Finder</h1>
+      <p>Enter your BNB Chain wallet address to discover any NFTs still listed on the sunsetted PancakeSwap V1 marketplace contract.</p>
+
+      <div class="controls">
+        <input id="walletInput" type="text" placeholder="0xYourWalletAddress..." />
+        <button id="searchBtn" class="primary-btn">Find Active Orders</button>
+      </div>
+
+      <div id="status"></div>
+      <div id="results"></div>
+    </div>
+
+    <!-- Manual Delisting Instructions Card -->
+    <div class="card">
+      <h2>How to Manually Cancel &amp; Reclaim Your NFTs on BscScan</h2>
+      <p>Once your active listings appear above, use the <strong>Copy</strong> buttons to delist them directly through the verified smart contract on BscScan:</p>
+
+      <ol class="steps-list">
+        <li>
+          Open the PancakeSwap NFT Market V1 contract on BscScan:<br />
+          <a href="https://bscscan.com/address/0x17539cca21c7933df5c980172d22659b8c345c5a#writeContract" target="_blank" rel="noopener noreferrer">
+            https://bscscan.com/address/0x17539cca21c7933df5c980172d22659b8c345c5a#writeContract
+          </a>
+        </li>
+        <li>Click <strong>Connect to Web3</strong> near the top of the Write Contract tab and connect the wallet that owns the listed NFTs (ensure you are on <strong>BNB Smart Chain</strong>).</li>
+        <li>Scroll down to function <strong>4. cancelAskOrder</strong> and expand it.</li>
+        <li>Paste the <strong>Collection Address</strong> into <code>_collection (address)</code> and the <strong>Token ID</strong> into <code>_tokenId (uint256)</code>, matching the layout below:</li>
+        <li>Click the blue <strong>Write</strong> button and confirm the transaction in your wallet. Your NFT will immediately return to your wallet.</li>
+      </ol>
+
+      <!-- Visual Example Matching BscScan Write Contract UI -->
+      <div class="bscscan-mockup" aria-label="Example of BscScan function 4. cancelAskOrder">
+        <div class="bscscan-header">
+          <span>4. cancelAskOrder</span>
+          <span class="bscscan-sig">(0x95f42098)</span>
+          <span class="bscscan-pill">_collection</span>
+          <span class="bscscan-pill">_tokenId</span>
+        </div>
+        <div class="bscscan-sub">Cancel existing ask order</div>
+
+        <div class="bscscan-field-group">
+          <div class="bscscan-label">
+            <span>_collection (address)</span>
+            <span class="bscscan-type">address</span>
+          </div>
+          <div class="bscscan-input-box">
+            <span>_collection (address) ex. 0xDf7952B35f24aCF7fC0487D01c8d5690a60DBa07</span>
+            <span class="bscscan-tag-btn">Self</span>
+          </div>
+          <div class="bscscan-hint">: contract address of the NFT</div>
+        </div>
+
+        <div class="bscscan-field-group">
+          <div class="bscscan-label">
+            <span>_tokenId (uint256)</span>
+            <span class="bscscan-type">uint256</span>
+          </div>
+          <div class="bscscan-input-box">
+            <span>_tokenId (uint256) ex. 1234</span>
+            <span class="bscscan-tag-btn">Scale ▾</span>
+          </div>
+          <div class="bscscan-hint">: tokenId of the NFT</div>
+        </div>
+
+        <div class="bscscan-write-btn">Write</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const MARKETPLACE_ADDRESS = "0x17539cca21c7933df5c980172d22659b8c345c5a";
+    const MULTICALL3_ADDRESS = "0xcA11bde05977b3631167028862bE2a173976CA11";
+    const CACHE_KEY = "pcs_v1_collections_cache";
+
+    // Known PancakeSwap NFT Market V1 collection addresses (lowercase keys -> readable labels)
+    const KNOWN_COLLECTIONS = {
+      "0xdf7952b35f24acf7fc0487d01c8d5690a60dba07": { name: "Pancake Bunnies", tag: "Official" },
+      "0x0a8901b0e25deb55a87524f0cc164e9644020eba": { name: "Pancake Squad", tag: "Official" },
+      "0x4bd2a30435e6624ccdee4c60229250a84a2e4cqs": { name: "Pancake Protectors", tag: "Official" },
+      "0x60935f36e4631f73f0f407e68642144e07ac7f5e": { name: "Pancake Protectors", tag: "Official" },
+      "0x57a7c5d10c3f87f5617ac1c60da60082e44d539e": { name: "PancakeSwap Squad / Event", tag: "Official" },
+      "0x3da8410e6ef658c06e277a2769816688c37496cf": { name: "MOBOX MOMOverse", tag: "Partner" },
+      "0x9d305a42a3975ee4c1c57555bed5919889dce63f": { name: "BSC Station / Partner NFT", tag: "Partner" },
+      "0x85f0e02cb992aa1f9f47112f815f519ef1a59e2d": { name: "Polychain Monsters", tag: "Partner" },
+      "0x35c92b0c6b3b2c4e3e014e78004d57b65b0b6e4d": { name: "SecondLive", tag: "Partner" },
+      "0x98893044e4a1f86c22f1f1443a6d56f0d0f31f0e": { name: "BinaryX CyberDragon", tag: "Partner" }
+    };
+
+    const RPC_ENDPOINTS = [
+      "https://bsc.drpc.org",
+      "https://bsc-dataseed1.binance.org/",
+      "https://bsc-dataseed2.defibit.io/",
+      "https://bsc-dataseed1.ninicoin.io/",
+      "https://public-bsc.nownodes.io"
+    ];
+
+    const MARKETPLACE_ABI = [
+      "function viewCollections(uint256 cursor, uint256 size) external view returns (address[] collections, uint256 nextCursor)",
+      "function viewAsksByCollectionAndSeller(address collection, address seller, uint256 cursor, uint256 size) external view returns (uint256[] tokenIds, tuple(address seller, uint256 price)[] askInfo, uint256 nextCursor)"
+    ];
+
+    const ERC721_META_ABI = [
+      "function name() external view returns (string)"
+    ];
+
+    const MULTICALL3_ABI = [
+      "function aggregate3(tuple(address target, bool allowFailure, bytes callData)[] calls) external view returns (tuple(bool success, bytes returnData)[] returnData)"
+    ];
+
+    const marketIface = new ethers.Interface(MARKETPLACE_ABI);
+    const erc721Iface = new ethers.Interface(ERC721_META_ABI);
+    const multicallIface = new ethers.Interface(MULTICALL3_ABI);
+
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    async function rpcEthCall(to, data, onProgress) {
+      if (window.ethereum) {
+        try {
+          const chainId = await window.ethereum.request({ method: "eth_chainId" });
+          if (chainId === "0x38") {
+            return await window.ethereum.request({
+              method: "eth_call",
+              params: [{ to, data }, "latest"]
+            });
+          }
+        } catch (_) {}
+      }
+
+      let delayMs = 800;
+      for (let attempt = 0; attempt < RPC_ENDPOINTS.length * 2; attempt++) {
+        const url = RPC_ENDPOINTS[attempt % RPC_ENDPOINTS.length];
+        try {
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            referrerPolicy: "no-referrer",
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "eth_call",
+              params: [{ to, data }, "latest"]
+            })
+          });
+
+          if (res.status === 429) {
+            onProgress(`Rate limited (429) on ${new URL(url).hostname}, backing off ${delayMs}ms...`);
+            await sleep(delayMs);
+            delayMs = Math.min(delayMs * 1.5, 4000);
+            continue;
+          }
+
+          if (!res.ok) continue;
+
+          const json = await res.json();
+          if (json.result && json.result !== "0x") {
+            return json.result;
+          }
+        } catch (_) {}
+      }
+      throw new Error("All public BSC RPC nodes returned 429 or failed. Wait 10 seconds and retry.");
+    }
+
+    async function getAllCollections(onProgress) {
+      try {
+        const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
+        if (cached && Array.isArray(cached.items) && cached.items.length > 0 && Date.now() - cached.ts < 86400000) {
+          return cached.items;
+        }
+      } catch (_) {}
+
+      const allCollections = [];
+      let cursor = 0n;
+      const pageSize = 50n;
+
+      while (true) {
+        onProgress(`Loading marketplace collections (offset ${cursor})...`);
+        try {
+          const callData = marketIface.encodeFunctionData("viewCollections", [cursor, pageSize]);
+          const rawResult = await rpcEthCall(MARKETPLACE_ADDRESS, callData, onProgress);
+          const [collections, nextCursor] = marketIface.decodeFunctionResult("viewCollections", rawResult);
+
+          if (!collections || collections.length === 0) break;
+          allCollections.push(...collections);
+
+          if (collections.length < Number(pageSize) || nextCursor === 0n) break;
+          cursor = nextCursor;
+          await sleep(350);
+        } catch (err) {
+          if (allCollections.length > 0) break;
+          throw err;
+        }
+      }
+
+      try {
+        localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), items: allCollections }));
+      } catch (_) {}
+
+      return allCollections;
+    }
+
+    // Resolves readable names for any unknown collections in a single Multicall3 batch
+    async function resolveCollectionNames(uniqueAddresses, onProgress) {
+      const resolved = {};
+      const unknown = [];
+
+      for (const addr of uniqueAddresses) {
+        const key = addr.toLowerCase();
+        if (KNOWN_COLLECTIONS[key]) {
+          resolved[key] = KNOWN_COLLECTIONS[key];
+        } else {
+          unknown.push(addr);
+        }
+      }
+
+      if (unknown.length === 0) return resolved;
+
+      try {
+        const calls = unknown.map((addr) => ({
+          target: addr,
+          allowFailure: true,
+          callData: erc721Iface.encodeFunctionData("name", [])
+        }));
+        const mcData = multicallIface.encodeFunctionData("aggregate3", [calls]);
+        const mcRaw = await rpcEthCall(MULTICALL3_ADDRESS, mcData, onProgress);
+        const [results] = multicallIface.decodeFunctionResult("aggregate3", mcRaw);
+
+        for (let i = 0; i < unknown.length; i++) {
+          const key = unknown[i].toLowerCase();
+          const { success, returnData } = results[i];
+          if (success && returnData && returnData !== "0x") {
+            try {
+              const [name] = erc721Iface.decodeFunctionResult("name", returnData);
+              if (name && name.trim()) {
+                resolved[key] = { name: name.trim(), tag: "ERC-721" };
+                continue;
+              }
+            } catch (_) {}
+          }
+          resolved[key] = { name: "Unknown Collection", tag: "NFT" };
+        }
+      } catch (_) {
+        for (const addr of unknown) {
+          resolved[addr.toLowerCase()] = { name: "NFT Collection", tag: "NFT" };
+        }
+      }
+
+      return resolved;
+    }
+
+    async function getActiveListings(sellerAddress, onProgress = () => {}) {
+      if (!ethers.isAddress(sellerAddress)) {
+        throw new Error("Invalid BNB Chain wallet address.");
+      }
+
+      const normalizedSeller = ethers.getAddress(sellerAddress);
+      const collections = await getAllCollections(onProgress);
+
+      onProgress(`Checking ${collections.length} collections in 1 batched Multicall3 request...`);
+
+      const calls = collections.map((collection) => ({
+        target: MARKETPLACE_ADDRESS,
+        allowFailure: true,
+        callData: marketIface.encodeFunctionData("viewAsksByCollectionAndSeller", [
+          collection,
+          normalizedSeller,
+          0n,
+          100n
+        ])
+      }));
+
+      const mcData = multicallIface.encodeFunctionData("aggregate3", [calls]);
+      const mcRaw = await rpcEthCall(MULTICALL3_ADDRESS, mcData, onProgress);
+      const [results] = multicallIface.decodeFunctionResult("aggregate3", mcRaw);
+
+      const activeListings = [];
+
+      for (let i = 0; i < results.length; i++) {
+        const { success, returnData } = results[i];
+        if (!success || !returnData || returnData === "0x") continue;
+
+        const collection = ethers.getAddress(collections[i]);
+        const [tokenIds, askInfo, nextCursor] = marketIface.decodeFunctionResult(
+          "viewAsksByCollectionAndSeller",
+          returnData
+        );
+
+        for (let j = 0; j < tokenIds.length; j++) {
+          activeListings.push({
+            collection,
+            tokenId: tokenIds[j].toString(),
+            priceWei: askInfo[j].price.toString(),
+            priceBnb: ethers.formatEther(askInfo[j].price)
+          });
+        }
+
+        let extraCursor = nextCursor;
+        while (tokenIds.length === 100 && extraCursor !== 0n) {
+          await sleep(400);
+          try {
+            const pageData = marketIface.encodeFunctionData("viewAsksByCollectionAndSeller", [
+              collection,
+              normalizedSeller,
+              extraCursor,
+              100n
+            ]);
+            const pageRaw = await rpcEthCall(MARKETPLACE_ADDRESS, pageData, onProgress);
+            const [moreIds, moreAsks, nextC] = marketIface.decodeFunctionResult(
+              "viewAsksByCollectionAndSeller",
+              pageRaw
+            );
+            if (!moreIds || moreIds.length === 0) break;
+            for (let j = 0; j < moreIds.length; j++) {
+              activeListings.push({
+                collection,
+                tokenId: moreIds[j].toString(),
+                priceWei: moreAsks[j].price.toString(),
+                priceBnb: ethers.formatEther(moreAsks[j].price)
+              });
+            }
+            if (moreIds.length < 100 || nextC === 0n) break;
+            extraCursor = nextC;
+          } catch (_) {
+            break;
+          }
+        }
+      }
+
+      if (activeListings.length > 0) {
+        onProgress("Resolving collection names...");
+        const uniqueCols = [...new Set(activeListings.map((item) => item.collection))];
+        const nameMap = await resolveCollectionNames(uniqueCols, onProgress);
+        for (const item of activeListings) {
+          const meta = nameMap[item.collection.toLowerCase()] || { name: "NFT Collection", tag: "NFT" };
+          item.collectionName = meta.name;
+          item.collectionTag = meta.tag;
+        }
+      }
+
+      return activeListings;
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function copyText(text, btn) {
+      navigator.clipboard.writeText(text).then(() => {
+        const orig = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = orig; }, 1200);
+      });
+    }
+
+    const walletInput = document.getElementById("walletInput");
+    const searchBtn = document.getElementById("searchBtn");
+    const statusEl = document.getElementById("status");
+    const resultsEl = document.getElementById("results");
+
+    searchBtn.addEventListener("click", async () => {
+      const address = walletInput.value.trim();
+      resultsEl.innerHTML = "";
+      statusEl.classList.remove("error");
+      searchBtn.disabled = true;
+
+      try {
+        const listings = await getActiveListings(address, (msg) => {
+          statusEl.textContent = msg;
+        });
+
+        statusEl.textContent = `Found ${listings.length} active listing(s).`;
+
+        if (listings.length === 0) {
+          resultsEl.innerHTML = "<p>No active orders found for this address.</p>";
+          return;
+        }
+
+        const rows = listings
+          .map(
+            (item) => `
+            <tr>
+              <td>
+                <div class="collection-cell">
+                  <div class="collection-name">
+                    <span>${escapeHtml(item.collectionName)}</span>
+                    <span class="collection-tag">${escapeHtml(item.collectionTag)}</span>
+                  </div>
+                  <div class="collection-addr-row">
+                    <span class="mono">${item.collection}</span>
+                    <button class="copy-btn" onclick="copyText('${item.collection}', this)">Copy</button>
+                  </div>
+                </div>
+              </td>
+              <td class="mono">
+                ${item.tokenId}
+                <button class="copy-btn" onclick="copyText('${item.tokenId}', this)">Copy</button>
+              </td>
+              <td>${item.priceBnb} BNB</td>
+            </tr>`
+          )
+          .join("");
+
+        resultsEl.innerHTML = `
+          <table>
+            <thead>
+              <tr>
+                <th>Collection</th>
+                <th>Token ID</th>
+                <th>Ask Price</th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        `;
+      } catch (err) {
+        console.error(err);
+        statusEl.classList.add("error");
+        statusEl.textContent = `Error: ${err.shortMessage || err.message}`;
+      } finally {
+        searchBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
