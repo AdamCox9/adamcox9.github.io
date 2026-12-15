@@ -4,10 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PancakeSwap NFT V1 Active Listings Lookup</title>
+  <!-- Reliable UMD bundle avoids esm.sh CORS/module resolution errors on GitHub Pages -->
+  <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"></script>
   <style>
     body {
       font-family: system-ui, -apple-system, sans-serif;
-      max-width: 780px;
+      max-width: 820px;
       margin: 2rem auto;
       padding: 0 1rem;
       background: #0f172a;
@@ -44,6 +46,10 @@
       color: #94a3b8;
       margin-bottom: 1rem;
       font-size: 0.9rem;
+      word-break: break-word;
+    }
+    .error {
+      color: #f87171 !important;
     }
     table {
       width: 100%;
@@ -79,28 +85,44 @@
   <div id="status"></div>
   <div id="results"></div>
 
-  <script type="module">
-    import { ethers } from "https://esm.sh/ethers@6.13.4";
-
-    const RPC_URL = "https://bsc.drpc.org";
+  <script>
     const MARKETPLACE_ADDRESS = "0x17539cca21c7933df5c980172d22659b8c345c5a";
+
+    // Browser CORS-friendly BSC RPC endpoints ordered by reliability
+    const RPC_ENDPOINTS = [
+      "https://bsc.drpc.org",
+      "https://bsc-dataseed1.binance.org",
+      "https://bsc-dataseed2.defibit.io",
+      "https://bsc-dataseed1.ninicoin.io",
+      "https://1rpc.io/bnb"
+    ];
 
     const MARKETPLACE_ABI = [
       "function viewCollections(uint256 cursor, uint256 size) external view returns (address[] collections, uint256 nextCursor)",
       "function viewAsksByCollectionAndSeller(address collection, address seller, uint256 cursor, uint256 size) external view returns (uint256[] tokenIds, tuple(address seller, uint256 price)[] askInfo, uint256 nextCursor)"
     ];
 
-    // Static BSC provider prevents network auto-detect loops in browser
-    const bscNetwork = ethers.Network.from({ name: "binance", chainId: 56 });
-    const provider = new ethers.JsonRpcProvider(RPC_URL, bscNetwork, {
-      staticNetwork: bscNetwork
-    });
-    const market = new ethers.Contract(MARKETPLACE_ADDRESS, MARKETPLACE_ABI, provider);
+    // Pick the first RPC endpoint that passes a browser CORS blockNumber check
+    async function getWorkingContract(onProgress) {
+      const bscNetwork = ethers.Network.from({ name: "binance", chainId: 56 });
 
-    /**
-     * Fetches all whitelisted NFT collections on PancakeSwap Market V1
-     */
-    async function getAllCollections() {
+      for (const url of RPC_ENDPOINTS) {
+        try {
+          onProgress(`Connecting to ${url}...`);
+          const provider = new ethers.JsonRpcProvider(url, bscNetwork, {
+            staticNetwork: bscNetwork,
+            batchMaxCount: 1 // Disable JSON-RPC batching, which some public nodes reject via CORS
+          });
+          await provider.getBlockNumber();
+          return new ethers.Contract(MARKETPLACE_ADDRESS, MARKETPLACE_ABI, provider);
+        } catch (err) {
+          console.warn(`RPC failed (${url}):`, err);
+        }
+      }
+      throw new Error("All public BSC RPC endpoints blocked the browser request (CORS or network error).");
+    }
+
+    async function getAllCollections(market) {
       const allCollections = [];
       let cursor = 0n;
       const pageSize = 100n;
@@ -115,24 +137,25 @@
       return allCollections;
     }
 
-    /**
-     * Queries active listings across all marketplace collections for a seller address
-     */
-    export async function getActiveListings(sellerAddress, onProgress = () => {}) {
+    async function getActiveListings(sellerAddress, onProgress = () => {}) {
+      if (!window.ethers) {
+        throw new Error("ethers.js failed to load from CDN.");
+      }
       if (!ethers.isAddress(sellerAddress)) {
         throw new Error("Invalid BNB Chain wallet address.");
       }
 
       const normalizedSeller = ethers.getAddress(sellerAddress);
+      const market = await getWorkingContract(onProgress);
+
       onProgress("Fetching whitelisted collections from marketplace...");
-      const collections = await getAllCollections();
+      const collections = await getAllCollections(market);
 
-      onProgress(`Scanning ${collections.length} collections for active orders...`);
       const activeListings = [];
+      const CONCURRENCY = 3; // Gentle concurrency for browser public RPC limits
 
-      // Query collections in small parallel batches to stay fast without overwhelming dRPC
-      const CONCURRENCY = 5;
       for (let i = 0; i < collections.length; i += CONCURRENCY) {
+        onProgress(`Scanning collections ${i + 1}–${Math.min(i + CONCURRENCY, collections.length)} of ${collections.length}...`);
         const batch = collections.slice(i, i + CONCURRENCY);
 
         await Promise.all(
@@ -141,25 +164,30 @@
             const size = 100n;
 
             while (true) {
-              const [tokenIds, askInfo, nextCursor] =
-                await market.viewAsksByCollectionAndSeller(
-                  collection,
-                  normalizedSeller,
-                  cursor,
-                  size
-                );
+              try {
+                const [tokenIds, askInfo, nextCursor] =
+                  await market.viewAsksByCollectionAndSeller(
+                    collection,
+                    normalizedSeller,
+                    cursor,
+                    size
+                  );
 
-              for (let j = 0; j < tokenIds.length; j++) {
-                activeListings.push({
-                  collection,
-                  tokenId: tokenIds[j].toString(),
-                  priceWei: askInfo[j].price.toString(),
-                  priceBnb: ethers.formatEther(askInfo[j].price)
-                });
+                for (let j = 0; j < tokenIds.length; j++) {
+                  activeListings.push({
+                    collection,
+                    tokenId: tokenIds[j].toString(),
+                    priceWei: askInfo[j].price.toString(),
+                    priceBnb: ethers.formatEther(askInfo[j].price)
+                  });
+                }
+
+                if (tokenIds.length < Number(size) || nextCursor === 0n) break;
+                cursor = nextCursor;
+              } catch (err) {
+                console.warn(`Skipped collection ${collection}:`, err);
+                break;
               }
-
-              if (tokenIds.length < Number(size) || nextCursor === 0n) break;
-              cursor = nextCursor;
             }
           })
         );
@@ -177,6 +205,7 @@
     searchBtn.addEventListener("click", async () => {
       const address = walletInput.value.trim();
       resultsEl.innerHTML = "";
+      statusEl.classList.remove("error");
       searchBtn.disabled = true;
 
       try {
@@ -215,6 +244,8 @@
           </table>
         `;
       } catch (err) {
+        console.error(err);
+        statusEl.classList.add("error");
         statusEl.textContent = `Error: ${err.shortMessage || err.message}`;
       } finally {
         searchBtn.disabled = false;
