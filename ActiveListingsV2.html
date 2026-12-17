@@ -259,7 +259,7 @@
       text-decoration: underline;
     }
 
-    /* Visual Replica of BscScan Function 4 */
+    /* Visual Replica of BscScan Functions */
     .bscscan-mockup {
       background: #FFFFFF;
       border: 1px solid #DCE0E5;
@@ -302,6 +302,12 @@
       font-weight: 600;
       font-size: 0.9rem;
       margin-bottom: 0.75rem;
+    }
+
+    .bscscan-desc {
+      font-size: 0.9rem;
+      color: #212529;
+      margin-bottom: 0.85rem;
     }
 
     .bscscan-field-group {
@@ -356,6 +362,13 @@
       margin-top: 0.25rem;
     }
 
+    .bscscan-btn-row {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-top: 0.25rem;
+    }
+
     .bscscan-write-btn {
       display: inline-block;
       background: var(--bscscan-blue);
@@ -364,7 +377,17 @@
       font-weight: 600;
       padding: 0.45rem 0.9rem;
       border-radius: 6px;
-      margin-top: 0.25rem;
+    }
+
+    .bscscan-sim-btn {
+      display: inline-block;
+      background: #FFFFFF;
+      border: 1px solid #CED4DA;
+      color: #212529;
+      font-size: 0.85rem;
+      font-weight: 500;
+      padding: 0.45rem 0.9rem;
+      border-radius: 6px;
     }
   </style>
 </head>
@@ -437,7 +460,41 @@
           <div class="bscscan-hint">: tokenId of the NFT</div>
         </div>
 
-        <div class="bscscan-write-btn">Write</div>
+        <div class="bscscan-btn-row">
+          <div class="bscscan-write-btn">Write</div>
+          <div class="bscscan-sim-btn">Simulate</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Profile NFT Recovery Card -->
+    <div class="card">
+      <h2>How to Reclaim Your PancakeSwap Profile NFT</h2>
+      <p>If you previously locked a Pancake Bunny or Squad NFT inside your PancakeSwap profile, you can release it back to your wallet by pausing your profile through the verified Profile contract on BscScan:</p>
+
+      <ol class="steps-list">
+        <li>
+          Open the PancakeSwap Profile contract on BscScan:<br />
+          <a href="https://bscscan.com/address/0xdf4dbf6536201370f95e06a0f8a7a70fe40e388a#writeContract" target="_blank" rel="noopener noreferrer">
+            https://bscscan.com/address/0xdf4dbf6536201370f95e06a0f8a7a70fe40e388a#writeContract
+          </a>
+        </li>
+        <li>Click <strong>Connect to Web3</strong> near the top of the Write Contract tab and connect your registered wallet (ensure you are on <strong>BNB Smart Chain</strong>).</li>
+        <li>Scroll down to the <strong>13. pauseProfile</strong> tab and click it to expand.</li>
+        <li>Click the blue <strong>Write</strong> button (as shown below) and confirm the transaction in your wallet to pause your profile and release the NFT.</li>
+      </ol>
+
+      <!-- Visual Example Matching BscScan pauseProfile UI -->
+      <div class="bscscan-mockup" aria-label="Example of BscScan function 13. pauseProfile">
+        <div class="bscscan-header">
+          <span>13. pauseProfile</span>
+          <span class="bscscan-sig">(0xc1694a2f)</span>
+        </div>
+        <div class="bscscan-desc">To pause user profile. It releases the NFT. Callable only by registered users.</div>
+        <div class="bscscan-btn-row">
+          <div class="bscscan-write-btn">Write</div>
+          <div class="bscscan-sim-btn">Simulate</div>
+        </div>
       </div>
     </div>
   </div>
@@ -573,7 +630,6 @@
       return allCollections;
     }
 
-    // Resolves readable names for any unknown collections in a single Multicall3 batch
     async function resolveCollectionNames(uniqueAddresses, onProgress) {
       const resolved = {};
       const unknown = [];
