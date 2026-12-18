@@ -1,1 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bunny Races — lolbunny.fun</title>
+  <!-- sql.js WASM loader -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #1fc7d4;
+      --accent-2: #f472b6;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 2rem 1rem;
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1rem;
+    }
+    h1 { font-size: 1.75rem; letter-spacing: -0.02em; }
+    h1 span { color: var(--accent); }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 0.25rem; }
+    .badge {
+      background: rgba(31, 199, 212, 0.12);
+      color: var(--accent);
+      border: 1px solid rgba(31, 199, 212, 0.35);
+      padding: 0.35rem 0.75rem;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+    .controls {
+      display: flex;
+      gap: 0.75rem;
+      margin-bottom: 1rem;
+      flex-wrap: wrap;
+    }
+    input[type="text"] {
+      flex: 1;
+      min-width: 220px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 0.65rem 0.9rem;
+      border-radius: 0.5rem;
+      font-size: 0.95rem;
+    }
+    input[type="text"]:focus { outline: 1px solid var(--accent); }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      overflow: hidden;
+    }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { padding: 0.85rem 1rem; border-bottom: 1px solid var(--border); }
+    th {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      background: rgba(15, 23, 42, 0.45);
+    }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: rgba(255, 255, 255, 0.03); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9rem; }
+    .bar-wrap {
+      width: 100%;
+      max-width: 160px;
+      height: 8px;
+      background: #0f172a;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      border-radius: 999px;
+    }
+    .wallet-btn {
+      background: none;
+      border: none;
+      color: var(--accent);
+      cursor: pointer;
+      font: inherit;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    .details {
+      margin-top: 1.25rem;
+      padding: 1rem;
+      display: none;
+    }
+    .details.open { display: block; }
+    .details h2 { font-size: 1rem; margin-bottom: 0.75rem; }
+    .status {
+      color: var(--muted);
+      font-size: 0.85rem;
+      margin-bottom: 0.75rem;
+    }
+    footer {
+      margin-top: 2rem;
+      color: var(--muted);
+      font-size: 0.8rem;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>🐇 Bunny <span>Races</span></h1>
+      <p class="subtitle">
+        Pancake Bunnies Leaderboard &bull; Each of the 32 bunny types = 1/32 (3.125%) of total share
+      </p>
+    </div>
+    <div id="db-status" class="badge">Loading SQLite…</div>
+  </header>
 
+  <div class="controls">
+    <input id="search" type="text" placeholder="Filter by wallet address (0x...)" />
+  </div>
+
+  <div id="status-note" class="status"></div>
+
+  <div class="card">
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 70px;">Rank</th>
+          <th>Wallet</th>
+          <th>Bunnies</th>
+          <th>Points (/100k)</th>
+          <th>Ecosystem Share</th>
+          <th>Progress</th>
+        </tr>
+      </thead>
+      <tbody id="leaderboard-body"></tbody>
+    </table>
+  </div>
+
+  <div id="wallet-details" class="card details">
+    <h2 id="details-title">Wallet Breakdown</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Bunny ID</th>
+          <th>Name</th>
+          <th>Owned</th>
+          <th>Supply</th>
+          <th>Share Contribution</th>
+        </tr>
+      </thead>
+      <tbody id="details-body"></tbody>
+    </table>
+  </div>
+
+  <footer>
+    lolbunny.fun &bull; Contract: <span class="mono">0xdf7952b35f24acf7fc0487d01c8d5690a60dba07</span> &bull; Powered by static SQLite + sql.js
+  </footer>
+
+  <script>
+    const DB_URL = './data/bunnies.sqlite';
+    let db = null;
+
+    function shortAddr(addr) {
+      return addr.length > 12 ? `${addr.slice(0, 6)}...${addr.slice(-4)}` : addr;
+    }
+
+    async function loadDatabase() {
+      const statusBadge = document.getElementById('db-status');
+      const statusNote = document.getElementById('status-note');
+
+      const SQL = await initSqlJs({
+        locateFile: file => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/${file}`
+      });
+
+      try {
+        const res = await fetch(DB_URL);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = await res.arrayBuffer();
+        db = new SQL.Database(new Uint8Array(buf));
+        statusBadge.textContent = 'SQLite Loaded';
+        statusNote.textContent = `Querying ${DB_URL} locally in browser (0 RPC calls).`;
+      } catch (err) {
+        // Fallback in-memory sample DB so the page renders before bunnies.sqlite is uploaded
+        db = new SQL.Database();
+        db.run(`
+          CREATE TABLE bunny_types (bunny_id INTEGER PRIMARY KEY, name TEXT, supply INTEGER, slice_share REAL);
+          CREATE TABLE holders (wallet TEXT PRIMARY KEY, total_bunnies INTEGER, total_share REAL, rank INTEGER);
+          CREATE TABLE holder_bunnies (wallet TEXT, bunny_id INTEGER, count INTEGER);
+
+          INSERT INTO bunny_types VALUES
+            (0, 'Swapsies', 5150, 0.03125),
+            (1, 'Drizzle', 2500, 0.03125),
+            (14, 'Easter 21 Champion', 500, 0.03125);
+
+          INSERT INTO holders VALUES
+            ('0x111111111111111111111111111111111111dead', 14, 0.0005125, 1),
+            ('0x222222222222222222222222222222222222beef', 6, 0.0002010, 2),
+            ('0x333333333333333333333333333333333333cafe', 2, 0.0000750, 3);
+
+          INSERT INTO holder_bunnies VALUES
+            ('0x111111111111111111111111111111111111dead', 14, 8),
+            ('0x111111111111111111111111111111111111dead', 1, 6),
+            ('0x222222222222222222222222222222222222beef', 14, 3),
+            ('0x222222222222222222222222222222222222beef', 0, 3),
+            ('0x333333333333333333333333333333333333cafe', 14, 1),
+            ('0x333333333333333333333333333333333333cafe', 1, 1);
+        `);
+        statusBadge.textContent = 'Preview Mode';
+        statusNote.textContent = `Could not find ${DB_URL} yet — showing sample in-memory SQLite data.`;
+      }
+
+      renderLeaderboard('');
+    }
+
+    function renderLeaderboard(filter) {
+      const tbody = document.getElementById('leaderboard-body');
+      tbody.innerHTML = '';
+
+      const query = filter.trim()
+        ? `SELECT rank, wallet, total_bunnies, total_share FROM holders WHERE wallet LIKE $f ORDER BY rank ASC LIMIT 100`
+        : `SELECT rank, wallet, total_bunnies, total_share FROM holders ORDER BY rank ASC LIMIT 100`;
+
+      const stmt = db.prepare(query);
+      if (filter.trim()) stmt.bind({ $f: `%${filter.trim()}%` });
+
+      const rows = [];
+      while (stmt.step()) rows.push(stmt.getAsObject());
+      stmt.free();
+
+      if (rows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" style="color: var(--muted); text-align:center;">No matching wallets found.</td></tr>`;
+        return;
+      }
+
+      const maxShare = Math.max(...rows.map(r => r.total_share), 0.000001);
+
+      for (const r of rows) {
+        const pct = (r.total_share * 100).toFixed(4) + '%';
+        const pts = (r.total_share * 100000).toFixed(2);
+        const barWidth = Math.min(100, (r.total_share / maxShare) * 100).toFixed(1);
+
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="mono">#${r.rank}</td>
+          <td class="mono"><button class="wallet-btn" data-wallet="${r.wallet}">${shortAddr(r.wallet)}</button></td>
+          <td class="mono">${r.total_bunnies}</td>
+          <td class="mono">${pts}</td>
+          <td class="mono">${pct}</td>
+          <td><div class="bar-wrap"><div class="bar-fill" style="width:${barWidth}%"></div></div></td>
+        `;
+        tbody.appendChild(tr);
+      }
+
+      tbody.querySelectorAll('.wallet-btn').forEach(btn => {
+        btn.addEventListener('click', () => showWalletBreakdown(btn.dataset.wallet));
+      });
+    }
+
+    function showWalletBreakdown(wallet) {
+      const panel = document.getElementById('wallet-details');
+      const title = document.getElementById('details-title');
+      const tbody = document.getElementById('details-body');
+
+      title.textContent = `Breakdown for ${shortAddr(wallet)}`;
+      tbody.innerHTML = '';
+
+      const stmt = db.prepare(`
+        SELECT hb.bunny_id, bt.name, hb.count, bt.supply,
+               (CAST(hb.count AS REAL) / bt.supply) * (1.0 / 32.0) AS share
+        FROM holder_bunnies hb
+        JOIN bunny_types bt ON bt.bunny_id = hb.bunny_id
+        WHERE hb.wallet = $w
+        ORDER BY share DESC
+      `);
+      stmt.bind({ $w: wallet });
+
+      while (stmt.step()) {
+        const r = stmt.getAsObject();
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="mono">#${r.bunny_id}</td>
+          <td>${r.name}</td>
+          <td class="mono">${r.count}</td>
+          <td class="mono">${r.supply}</td>
+          <td class="mono">${(r.share * 100).toFixed(4)}%</td>
+        `;
+        tbody.appendChild(tr);
+      }
+      stmt.free();
+      panel.classList.add('open');
+    }
+
+    document.getElementById('search').addEventListener('input', e => {
+      renderLeaderboard(e.target.value);
+    });
+
+    loadDatabase();
+  </script>
+</body>
+</html>
