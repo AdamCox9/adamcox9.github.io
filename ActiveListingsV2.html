@@ -757,4 +757,538 @@
       "0x9d305a42a3975ee4c1c57555bed5919889dce63f": { name: "BSC Station / Partner NFT", tag: "Partner" },
       "0x85f0e02cb992aa1f9f47112f815f519ef1a59e2d": { name: "Polychain Monsters", tag: "Partner" },
       "0x35c92b0c6b3b2c4e3e014e78004d57b65b0b6e4d": { name: "SecondLive", tag: "Partner" },
-      "0x98893044e4a1f86
+      "0x98893044e4a1f86c22f1f1443a6d56f0d0f31f0e": { name: "BinaryX CyberDragon", tag: "Partner" }
+    };
+
+    const RPC_ENDPOINTS = [
+      "https://bsc.drpc.org",
+      "https://bsc-dataseed1.binance.org/",
+      "https://bsc-dataseed2.defibit.io/",
+      "https://bsc-dataseed1.ninicoin.io/",
+      "https://public-bsc.nownodes.io"
+    ];
+
+    const MARKETPLACE_ABI = [
+      "function viewCollections(uint256 cursor, uint256 size) external view returns (address[] collections, uint256 nextCursor)",
+      "function viewAsksByCollectionAndSeller(address collection, address seller, uint256 cursor, uint256 size) external view returns (uint256[] tokenIds, tuple(address seller, uint256 price)[] askInfo, uint256 nextCursor)",
+      "function cancelAskOrder(address _collection, uint256 _tokenId) external"
+    ];
+
+    const PROFILE_ABI = [
+      "function pauseProfile() external"
+    ];
+
+    const ERC721_META_ABI = [
+      "function name() external view returns (string)"
+    ];
+
+    const MULTICALL3_ABI = [
+      "function aggregate3(tuple(address target, bool allowFailure, bytes callData)[] calls) external view returns (tuple(bool success, bytes returnData)[] returnData)"
+    ];
+
+    const marketIface = new ethers.Interface(MARKETPLACE_ABI);
+    const erc721Iface = new ethers.Interface(ERC721_META_ABI);
+    const multicallIface = new ethers.Interface(MULTICALL3_ABI);
+
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    let connectedAccount = null;
+
+    function shortenAddr(addr) {
+      return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
+    }
+
+    function getInjectedProvider() {
+      if (!window.ethereum) {
+        throw new Error("No Web3 wallet detected. Install MetaMask or Rabby, or use the manual BscScan links below.");
+      }
+      if (Array.isArray(window.ethereum.providers)) {
+        const mm = window.ethereum.providers.find((p) => p.isMetaMask);
+        if (mm) return mm;
+        return window.ethereum.providers[0];
+      }
+      return window.ethereum;
+    }
+
+    async function ensureBscNetwork() {
+      const eth = getInjectedProvider();
+      const chainId = await eth.request({ method: "eth_chainId" });
+      if (chainId !== BSC_CHAIN_ID_HEX) {
+        try {
+          await eth.request({
+            method: "wallet_switchEthereumChain",
+            params: [{ chainId: BSC_CHAIN_ID_HEX }]
+          });
+        } catch (switchErr) {
+          if (switchErr.code === 4902) {
+            await eth.request({
+              method: "wallet_addEthereumChain",
+              params: [{
+                chainId: BSC_CHAIN_ID_HEX,
+                chainName: "BNB Smart Chain",
+                nativeCurrency: { name: "BNB", symbol: "BNB", decimals: 18 },
+                rpcUrls: ["https://bsc-dataseed1.binance.org/"],
+                blockExplorerUrls: ["https://bscscan.com"]
+              }]
+            });
+          } else {
+            throw switchErr;
+          }
+        }
+      }
+      return eth;
+    }
+
+    async function connectWallet() {
+      const eth = await ensureBscNetwork();
+
+      let accounts = await eth.request({ method: "eth_requestAccounts" }).catch(() => []);
+      if (!accounts || accounts.length === 0) {
+        await eth.request({
+          method: "wallet_requestPermissions",
+          params: [{ eth_accounts: {} }]
+        });
+        accounts = await eth.request({ method: "eth_accounts" });
+      }
+
+      if (!accounts || accounts.length === 0) {
+        throw new Error("No account shared. Unlock MetaMask, select your account, and approve the site connection.");
+      }
+
+      connectedAccount = ethers.getAddress(accounts[0]);
+      document.getElementById("walletShort").textContent = shortenAddr(connectedAccount);
+      document.getElementById("walletBadge").style.display = "inline-flex";
+      document.getElementById("connectBtn").textContent = "Wallet Connected";
+      if (!walletInput.value.trim()) {
+        walletInput.value = connectedAccount;
+      }
+      return connectedAccount;
+    }
+
+    async function getSigner() {
+      const eth = await ensureBscNetwork();
+      if (!connectedAccount) {
+        await connectWallet();
+      }
+      const browserProvider = new ethers.BrowserProvider(eth);
+      return await browserProvider.getSigner();
+    }
+
+    async function cancelOrder(collection, tokenId, btn, rowEl, statusDiv) {
+      btn.disabled = true;
+      btn.textContent = "Confirm in wallet...";
+      statusDiv.className = "tx-status";
+      statusDiv.textContent = "";
+
+      try {
+        const signer = await getSigner();
+        const marketWrite = new ethers.Contract(MARKETPLACE_ADDRESS, MARKETPLACE_ABI, signer);
+        const tx = await marketWrite.cancelAskOrder(collection, BigInt(tokenId));
+
+        btn.textContent = "Pending...";
+        statusDiv.innerHTML = `Submitted: <a href="https://bscscan.com/tx/${tx.hash}" target="_blank" rel="noopener noreferrer">${shortenAddr(tx.hash)}</a>`;
+
+        await tx.wait(1);
+
+        btn.textContent = "Cancelled";
+        btn.classList.add("done");
+        rowEl.classList.add("cancelled");
+        statusDiv.innerHTML = `Confirmed! <a href="https://bscscan.com/tx/${tx.hash}" target="_blank" rel="noopener noreferrer">View on BscScan</a>`;
+      } catch (err) {
+        console.error(err);
+        btn.disabled = false;
+        btn.textContent = "Cancel";
+        statusDiv.classList.add("error");
+        statusDiv.textContent = err.shortMessage || err.message;
+      }
+    }
+
+    async function pauseUserProfile() {
+      const btn = document.getElementById("pauseProfileBtn");
+      const statusDiv = document.getElementById("profileTxStatus");
+      btn.disabled = true;
+      btn.textContent = "Confirm in wallet...";
+      statusDiv.className = "tx-status";
+      statusDiv.textContent = "Waiting for wallet confirmation...";
+
+      try {
+        const signer = await getSigner();
+        const profileWrite = new ethers.Contract(PROFILE_ADDRESS, PROFILE_ABI, signer);
+        const tx = await profileWrite.pauseProfile();
+
+        btn.textContent = "Pending...";
+        statusDiv.innerHTML = `Transaction submitted: <a href="https://bscscan.com/tx/${tx.hash}" target="_blank" rel="noopener noreferrer">${shortenAddr(tx.hash)}</a>`;
+
+        await tx.wait(1);
+
+        btn.textContent = "Profile Paused";
+        statusDiv.innerHTML = `Profile paused and NFT released! <a href="https://bscscan.com/tx/${tx.hash}" target="_blank" rel="noopener noreferrer">View on BscScan</a>`;
+      } catch (err) {
+        console.error(err);
+        btn.disabled = false;
+        btn.textContent = "Pause Profile & Release NFT";
+        statusDiv.classList.add("error");
+        statusDiv.textContent = err.shortMessage || err.message;
+      }
+    }
+
+    async function rpcEthCall(to, data, onProgress) {
+      if (window.ethereum) {
+        try {
+          const eth = getInjectedProvider();
+          const chainId = await eth.request({ method: "eth_chainId" });
+          if (chainId === BSC_CHAIN_ID_HEX) {
+            return await eth.request({
+              method: "eth_call",
+              params: [{ to, data }, "latest"]
+            });
+          }
+        } catch (_) {}
+      }
+
+      let delayMs = 800;
+      for (let attempt = 0; attempt < RPC_ENDPOINTS.length * 2; attempt++) {
+        const url = RPC_ENDPOINTS[attempt % RPC_ENDPOINTS.length];
+        try {
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            referrerPolicy: "no-referrer",
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "eth_call",
+              params: [{ to, data }, "latest"]
+            })
+          });
+
+          if (res.status === 429) {
+            onProgress(`Rate limited (429) on ${new URL(url).hostname}, backing off ${delayMs}ms...`);
+            await sleep(delayMs);
+            delayMs = Math.min(delayMs * 1.5, 4000);
+            continue;
+          }
+
+          if (!res.ok) continue;
+
+          const json = await res.json();
+          if (json.result && json.result !== "0x") {
+            return json.result;
+          }
+        } catch (_) {}
+      }
+      throw new Error("All public BSC RPC nodes returned 429 or failed. Wait 10 seconds and retry.");
+    }
+
+    async function getAllCollections(onProgress) {
+      try {
+        const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
+        if (cached && Array.isArray(cached.items) && cached.items.length > 0 && Date.now() - cached.ts < 86400000) {
+          return cached.items;
+        }
+      } catch (_) {}
+
+      const allCollections = [];
+      let cursor = 0n;
+      const pageSize = 50n;
+
+      while (true) {
+        onProgress(`Loading marketplace collections (offset ${cursor})...`);
+        try {
+          const callData = marketIface.encodeFunctionData("viewCollections", [cursor, pageSize]);
+          const rawResult = await rpcEthCall(MARKETPLACE_ADDRESS, callData, onProgress);
+          const [collections, nextCursor] = marketIface.decodeFunctionResult("viewCollections", rawResult);
+
+          if (!collections || collections.length === 0) break;
+          allCollections.push(...collections);
+
+          if (collections.length < Number(pageSize) || nextCursor === 0n) break;
+          cursor = nextCursor;
+          await sleep(350);
+        } catch (err) {
+          if (allCollections.length > 0) break;
+          throw err;
+        }
+      }
+
+      try {
+        localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), items: allCollections }));
+      } catch (_) {}
+
+      return allCollections;
+    }
+
+    async function resolveCollectionNames(uniqueAddresses, onProgress) {
+      const resolved = {};
+      const unknown = [];
+
+      for (const addr of uniqueAddresses) {
+        const key = addr.toLowerCase();
+        if (KNOWN_COLLECTIONS[key]) {
+          resolved[key] = KNOWN_COLLECTIONS[key];
+        } else {
+          unknown.push(addr);
+        }
+      }
+
+      if (unknown.length === 0) return resolved;
+
+      try {
+        const calls = unknown.map((addr) => ({
+          target: addr,
+          allowFailure: true,
+          callData: erc721Iface.encodeFunctionData("name", [])
+        }));
+        const mcData = multicallIface.encodeFunctionData("aggregate3", [calls]);
+        const mcRaw = await rpcEthCall(MULTICALL3_ADDRESS, mcData, onProgress);
+        const [results] = multicallIface.decodeFunctionResult("aggregate3", mcRaw);
+
+        for (let i = 0; i < unknown.length; i++) {
+          const key = unknown[i].toLowerCase();
+          const { success, returnData } = results[i];
+          if (success && returnData && returnData !== "0x") {
+            try {
+              const [name] = erc721Iface.decodeFunctionResult("name", returnData);
+              if (name && name.trim()) {
+                resolved[key] = { name: name.trim(), tag: "ERC-721" };
+                continue;
+              }
+            } catch (_) {}
+          }
+          resolved[key] = { name: "Unknown Collection", tag: "NFT" };
+        }
+      } catch (_) {
+        for (const addr of unknown) {
+          resolved[addr.toLowerCase()] = { name: "NFT Collection", tag: "NFT" };
+        }
+      }
+
+      return resolved;
+    }
+
+    async function getActiveListings(sellerAddress, onProgress = () => {}) {
+      if (!ethers.isAddress(sellerAddress)) {
+        throw new Error("Invalid BNB Chain wallet address.");
+      }
+
+      const normalizedSeller = ethers.getAddress(sellerAddress);
+      const collections = await getAllCollections(onProgress);
+
+      onProgress(`Checking ${collections.length} collections in 1 batched Multicall3 request...`);
+
+      const calls = collections.map((collection) => ({
+        target: MARKETPLACE_ADDRESS,
+        allowFailure: true,
+        callData: marketIface.encodeFunctionData("viewAsksByCollectionAndSeller", [
+          collection,
+          normalizedSeller,
+          0n,
+          100n
+        ])
+      }));
+
+      const mcData = multicallIface.encodeFunctionData("aggregate3", [calls]);
+      const mcRaw = await rpcEthCall(MULTICALL3_ADDRESS, mcData, onProgress);
+      const [results] = multicallIface.decodeFunctionResult("aggregate3", mcRaw);
+
+      const activeListings = [];
+
+      for (let i = 0; i < results.length; i++) {
+        const { success, returnData } = results[i];
+        if (!success || !returnData || returnData === "0x") continue;
+
+        const collection = ethers.getAddress(collections[i]);
+        const [tokenIds, askInfo, nextCursor] = marketIface.decodeFunctionResult(
+          "viewAsksByCollectionAndSeller",
+          returnData
+        );
+
+        for (let j = 0; j < tokenIds.length; j++) {
+          activeListings.push({
+            collection,
+            tokenId: tokenIds[j].toString(),
+            priceWei: askInfo[j].price.toString(),
+            priceBnb: ethers.formatEther(askInfo[j].price)
+          });
+        }
+
+        let extraCursor = nextCursor;
+        while (tokenIds.length === 100 && extraCursor !== 0n) {
+          await sleep(400);
+          try {
+            const pageData = marketIface.encodeFunctionData("viewAsksByCollectionAndSeller", [
+              collection,
+              normalizedSeller,
+              extraCursor,
+              100n
+            ]);
+            const pageRaw = await rpcEthCall(MARKETPLACE_ADDRESS, pageData, onProgress);
+            const [moreIds, moreAsks, nextC] = marketIface.decodeFunctionResult(
+              "viewAsksByCollectionAndSeller",
+              pageRaw
+            );
+            if (!moreIds || moreIds.length === 0) break;
+            for (let j = 0; j < moreIds.length; j++) {
+              activeListings.push({
+                collection,
+                tokenId: moreIds[j].toString(),
+                priceWei: moreAsks[j].price.toString(),
+                priceBnb: ethers.formatEther(moreAsks[j].price)
+              });
+            }
+            if (moreIds.length < 100 || nextC === 0n) break;
+            extraCursor = nextC;
+          } catch (_) {
+            break;
+          }
+        }
+      }
+
+      if (activeListings.length > 0) {
+        onProgress("Resolving collection names...");
+        const uniqueCols = [...new Set(activeListings.map((item) => item.collection))];
+        const nameMap = await resolveCollectionNames(uniqueCols, onProgress);
+        for (const item of activeListings) {
+          const meta = nameMap[item.collection.toLowerCase()] || { name: "NFT Collection", tag: "NFT" };
+          item.collectionName = meta.name;
+          item.collectionTag = meta.tag;
+        }
+      }
+
+      return activeListings;
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function copyText(text, btn) {
+      navigator.clipboard.writeText(text).then(() => {
+        const orig = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = orig; }, 1200);
+      });
+    }
+
+    const walletInput = document.getElementById("walletInput");
+    const searchBtn = document.getElementById("searchBtn");
+    const connectBtn = document.getElementById("connectBtn");
+    const pauseProfileBtn = document.getElementById("pauseProfileBtn");
+    const statusEl = document.getElementById("status");
+    const resultsEl = document.getElementById("results");
+
+    connectBtn.addEventListener("click", async () => {
+      statusEl.classList.remove("error");
+      try {
+        await connectWallet();
+        statusEl.textContent = `Connected: ${shortenAddr(connectedAccount)} on BNB Smart Chain.`;
+      } catch (err) {
+        statusEl.classList.add("error");
+        statusEl.textContent = `Wallet error: ${err.shortMessage || err.message}`;
+      }
+    });
+
+    pauseProfileBtn.addEventListener("click", pauseUserProfile);
+
+    if (window.ethereum) {
+      window.ethereum.on?.("accountsChanged", (accounts) => {
+        if (accounts && accounts.length > 0) {
+          connectedAccount = ethers.getAddress(accounts[0]);
+          document.getElementById("walletShort").textContent = shortenAddr(connectedAccount);
+          document.getElementById("walletBadge").style.display = "inline-flex";
+          connectBtn.textContent = "Wallet Connected";
+        } else {
+          connectedAccount = null;
+          document.getElementById("walletBadge").style.display = "none";
+          connectBtn.textContent = "Connect Wallet";
+        }
+      });
+    }
+
+    searchBtn.addEventListener("click", async () => {
+      const address = walletInput.value.trim();
+      resultsEl.innerHTML = "";
+      statusEl.classList.remove("error");
+      searchBtn.disabled = true;
+
+      try {
+        const listings = await getActiveListings(address, (msg) => {
+          statusEl.textContent = msg;
+        });
+
+        statusEl.textContent = `Found ${listings.length} active listing(s).`;
+
+        if (listings.length === 0) {
+          resultsEl.innerHTML = "<p>No active orders found for this address.</p>";
+          return;
+        }
+
+        const table = document.createElement("table");
+        table.innerHTML = `
+          <thead>
+            <tr>
+              <th>Collection</th>
+              <th>Token ID</th>
+              <th>Ask Price</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        `;
+        const tbody = table.querySelector("tbody");
+
+        listings.forEach((item) => {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td>
+              <div class="collection-cell">
+                <div class="collection-name">
+                  <span>${escapeHtml(item.collectionName)}</span>
+                  <span class="collection-tag">${escapeHtml(item.collectionTag)}</span>
+                </div>
+                <div class="collection-addr-row">
+                  <span class="mono">${item.collection}</span>
+                  <button class="copy-btn" type="button">Copy</button>
+                </div>
+              </div>
+            </td>
+            <td class="mono">
+              ${item.tokenId}
+              <button class="copy-btn" type="button">Copy</button>
+            </td>
+            <td>${item.priceBnb} BNB</td>
+            <td>
+              <button class="cancel-btn" type="button">Cancel Listing</button>
+              <div class="tx-status"></div>
+            </td>
+          `;
+
+          const copyBtns = tr.querySelectorAll(".copy-btn");
+          copyBtns[0].addEventListener("click", () => copyText(item.collection, copyBtns[0]));
+          copyBtns[1].addEventListener("click", () => copyText(item.tokenId, copyBtns[1]));
+
+          const cancelBtn = tr.querySelector(".cancel-btn");
+          const txStatus = tr.querySelector(".tx-status");
+          cancelBtn.addEventListener("click", () => {
+            cancelOrder(item.collection, item.tokenId, cancelBtn, tr, txStatus);
+          });
+
+          tbody.appendChild(tr);
+        });
+
+        resultsEl.appendChild(table);
+      } catch (err) {
+        console.error(err);
+        statusEl.classList.add("error");
+        statusEl.textContent = `Error: ${err.shortMessage || err.message}`;
+      } finally {
+        searchBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
