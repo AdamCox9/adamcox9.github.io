@@ -696,60 +696,83 @@
       return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
     }
 
-    async function ensureBscNetwork() {
-      if (!window.ethereum) {
-        throw new Error("No Web3 wallet detected. Install MetaMask or Rabby, or use the manual BscScan links below.");
-      }
-      const chainId = await window.ethereum.request({ method: "eth_chainId" });
-      if (chainId !== BSC_CHAIN_ID_HEX) {
-        try {
-          await window.ethereum.request({
-            method: "wallet_switchEthereumChain",
-            params: [{ chainId: BSC_CHAIN_ID_HEX }]
-          });
-        } catch (switchErr) {
-          if (switchErr.code === 4902) {
-            await window.ethereum.request({
-              method: "wallet_addEthereumChain",
-              params: [{
-                chainId: BSC_CHAIN_ID_HEX,
-                chainName: "BNB Smart Chain",
-                nativeCurrency: { name: "BNB", symbol: "BNB", decimals: 18 },
-                rpcUrls: ["https://bsc-dataseed1.binance.org/"],
-                blockExplorerUrls: ["https://bscscan.com"]
-              }]
-            });
-          } else {
-            throw switchErr;
-          }
-        }
-      }
-    }
+function getInjectedProvider() {
+  if (!window.ethereum) {
+    throw new Error("No Web3 wallet detected. Install MetaMask or Rabby, or use the manual BscScan links below.");
+  }
+  // If multiple wallet extensions are installed, prefer MetaMask explicitly
+  if (Array.isArray(window.ethereum.providers)) {
+    const mm = window.ethereum.providers.find((p) => p.isMetaMask);
+    if (mm) return mm;
+    return window.ethereum.providers[0];
+  }
+  return window.ethereum;
+}
 
-    async function connectWallet() {
-      await ensureBscNetwork();
-      const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
-      if (!accounts || accounts.length === 0) {
-        throw new Error("No wallet account authorized.");
+async function ensureBscNetwork() {
+  const eth = getInjectedProvider();
+  const chainId = await eth.request({ method: "eth_chainId" });
+  if (chainId !== BSC_CHAIN_ID_HEX) {
+    try {
+      await eth.request({
+        method: "wallet_switchEthereumChain",
+        params: [{ chainId: BSC_CHAIN_ID_HEX }]
+      });
+    } catch (switchErr) {
+      if (switchErr.code === 4902) {
+        await eth.request({
+          method: "wallet_addEthereumChain",
+          params: [{
+            chainId: BSC_CHAIN_ID_HEX,
+            chainName: "BNB Smart Chain",
+            nativeCurrency: { name: "BNB", symbol: "BNB", decimals: 18 },
+            rpcUrls: ["https://bsc-dataseed1.binance.org/"],
+            blockExplorerUrls: ["https://bscscan.com"]
+          }]
+        });
+      } else {
+        throw switchErr;
       }
-      connectedAccount = ethers.getAddress(accounts[0]);
-      document.getElementById("walletShort").textContent = shortenAddr(connectedAccount);
-      document.getElementById("walletBadge").style.display = "inline-flex";
-      document.getElementById("connectBtn").textContent = "Wallet Connected";
-      if (!walletInput.value.trim()) {
-        walletInput.value = connectedAccount;
-      }
-      return connectedAccount;
     }
+  }
+  return eth;
+}
 
-    async function getSigner() {
-      await ensureBscNetwork();
-      if (!connectedAccount) {
-        await connectWallet();
-      }
-      const browserProvider = new ethers.BrowserProvider(window.ethereum);
-      return await browserProvider.getSigner();
-    }
+async function connectWallet() {
+  const eth = await ensureBscNetwork();
+
+  let accounts = await eth.request({ method: "eth_requestAccounts" }).catch(() => []);
+  if (!accounts || accounts.length === 0) {
+    // Force MetaMask to pop up the account selection prompt
+    await eth.request({
+      method: "wallet_requestPermissions",
+      params: [{ eth_accounts: {} }]
+    });
+    accounts = await eth.request({ method: "eth_accounts" });
+  }
+
+  if (!accounts || accounts.length === 0) {
+    throw new Error("No account shared. Unlock MetaMask, select Account 1, and approve the site connection.");
+  }
+
+  connectedAccount = ethers.getAddress(accounts[0]);
+  document.getElementById("walletShort").textContent = shortenAddr(connectedAccount);
+  document.getElementById("walletBadge").style.display = "inline-flex";
+  document.getElementById("connectBtn").textContent = "Wallet Connected";
+  if (!walletInput.value.trim()) {
+    walletInput.value = connectedAccount;
+  }
+  return connectedAccount;
+}
+
+async function getSigner() {
+  const eth = await ensureBscNetwork();
+  if (!connectedAccount) {
+    await connectWallet();
+  }
+  const browserProvider = new ethers.BrowserProvider(eth);
+  return await browserProvider.getSigner();
+}
 
     async function cancelOrder(collection, tokenId, btn, rowEl, statusDiv) {
       btn.disabled = true;
