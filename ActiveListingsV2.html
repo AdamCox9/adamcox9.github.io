@@ -52,6 +52,88 @@
       box-shadow: 0 4px 16px rgba(40, 13, 95, 0.05);
     }
 
+    /* Donate Card */
+    .donate-card {
+      display: flex;
+      align-items: center;
+      gap: 1.25rem;
+      padding: 1.25rem 1.5rem;
+      background: linear-gradient(135deg, #FFFFFF 0%, #FFF8EB 100%);
+      border: 1px solid #F6DC9D;
+      border-bottom: 3px solid #F0C96D;
+      flex-wrap: wrap;
+    }
+
+    .donate-qr {
+      width: 96px;
+      height: 96px;
+      border-radius: 14px;
+      border: 2px solid #FFFFFF;
+      box-shadow: 0 2px 10px rgba(40, 13, 95, 0.08);
+      background: #FFFFFF;
+      padding: 4px;
+      flex-shrink: 0;
+    }
+
+    .donate-info {
+      flex: 1;
+      min-width: 240px;
+    }
+
+    .donate-title-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 0.35rem;
+    }
+
+    .donate-title {
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--text-dark);
+      margin: 0;
+    }
+
+    .nft-badge {
+      display: inline-block;
+      background: #FCEBF4;
+      color: var(--bunny-pink);
+      border: 1px solid #F7C6E0;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 0.15rem 0.6rem;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .donate-desc {
+      margin: 0 0 0.6rem;
+      font-size: 0.88rem;
+      color: var(--text-muted);
+    }
+
+    .donate-addr-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+      background: #FFFFFF;
+      border: 1px solid #E7E3EB;
+      border-radius: 12px;
+      padding: 0.4rem 0.65rem;
+      width: fit-content;
+      max-width: 100%;
+    }
+
+    .donate-addr {
+      font-family: monospace;
+      font-size: 0.82rem;
+      color: var(--text-dark);
+      word-break: break-all;
+    }
+
     .top-bar {
       display: flex;
       justify-content: space-between;
@@ -509,10 +591,38 @@
       padding: 0.45rem 0.9rem;
       border-radius: 6px;
     }
+
+    #appVersion {
+      text-align: center;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      margin-top: 1.5rem;
+      font-family: monospace;
+    }
   </style>
 </head>
 <body>
   <div class="container">
+    <!-- Donate Section -->
+    <div class="card donate-card">
+      <img
+        class="donate-qr"
+        src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=0x47cc7bc669d4161bb6469708c417503168704717"
+        alt="QR code for donation address 0x47cc7bc669d4161bb6469708c417503168704717"
+      />
+      <div class="donate-info">
+        <div class="donate-title-row">
+          <h3 class="donate-title">Support This Free Tool</h3>
+          <span class="nft-badge">NFTs Welcome!</span>
+        </div>
+        <p class="donate-desc">Did this help recover your listings? Tips on BNB Smart Chain (or other EVM chains) are appreciated — NFTs welcome!</p>
+        <div class="donate-addr-row">
+          <span class="donate-addr">0x47cc7bc669d4161bb6469708c417503168704717</span>
+          <button class="copy-btn" type="button" onclick="window.copyText('0x47cc7bc669d4161bb6469708c417503168704717', this)">Copy</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Lookup Card -->
     <div class="card">
       <div class="top-bar">
@@ -637,9 +747,33 @@
         </div>
       </div>
     </div>
+
+    <div id="appVersion"></div>
   </div>
 
   <script>
+    const APP_VERSION = "v2.1.0 (2026-12-18 08:44)";
+    document.getElementById("appVersion").textContent = `Build: ${APP_VERSION}`;
+    console.log("Loaded:", APP_VERSION);
+
+    window.copyText = function (text, btn) {
+      navigator.clipboard.writeText(text).then(() => {
+        const orig = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = orig; }, 1200);
+      }).catch(() => {
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand("copy");
+        document.body.removeChild(textarea);
+        const orig = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = orig; }, 1200);
+      });
+    };
+
     const MARKETPLACE_ADDRESS = "0x17539cca21c7933df5c980172d22659b8c345c5a";
     const PROFILE_ADDRESS = "0xdf4dbf6536201370f95e06a0f8a7a70fe40e388a";
     const MULTICALL3_ADDRESS = "0xcA11bde05977b3631167028862bE2a173976CA11";
@@ -696,83 +830,81 @@
       return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
     }
 
-function getInjectedProvider() {
-  if (!window.ethereum) {
-    throw new Error("No Web3 wallet detected. Install MetaMask or Rabby, or use the manual BscScan links below.");
-  }
-  // If multiple wallet extensions are installed, prefer MetaMask explicitly
-  if (Array.isArray(window.ethereum.providers)) {
-    const mm = window.ethereum.providers.find((p) => p.isMetaMask);
-    if (mm) return mm;
-    return window.ethereum.providers[0];
-  }
-  return window.ethereum;
-}
-
-async function ensureBscNetwork() {
-  const eth = getInjectedProvider();
-  const chainId = await eth.request({ method: "eth_chainId" });
-  if (chainId !== BSC_CHAIN_ID_HEX) {
-    try {
-      await eth.request({
-        method: "wallet_switchEthereumChain",
-        params: [{ chainId: BSC_CHAIN_ID_HEX }]
-      });
-    } catch (switchErr) {
-      if (switchErr.code === 4902) {
-        await eth.request({
-          method: "wallet_addEthereumChain",
-          params: [{
-            chainId: BSC_CHAIN_ID_HEX,
-            chainName: "BNB Smart Chain",
-            nativeCurrency: { name: "BNB", symbol: "BNB", decimals: 18 },
-            rpcUrls: ["https://bsc-dataseed1.binance.org/"],
-            blockExplorerUrls: ["https://bscscan.com"]
-          }]
-        });
-      } else {
-        throw switchErr;
+    function getInjectedProvider() {
+      if (!window.ethereum) {
+        throw new Error("No Web3 wallet detected. Install MetaMask or Rabby, or use the manual BscScan links below.");
       }
+      if (Array.isArray(window.ethereum.providers)) {
+        const mm = window.ethereum.providers.find((p) => p.isMetaMask);
+        if (mm) return mm;
+        return window.ethereum.providers[0];
+      }
+      return window.ethereum;
     }
-  }
-  return eth;
-}
 
-async function connectWallet() {
-  const eth = await ensureBscNetwork();
+    async function ensureBscNetwork() {
+      const eth = getInjectedProvider();
+      const chainId = await eth.request({ method: "eth_chainId" });
+      if (chainId !== BSC_CHAIN_ID_HEX) {
+        try {
+          await eth.request({
+            method: "wallet_switchEthereumChain",
+            params: [{ chainId: BSC_CHAIN_ID_HEX }]
+          });
+        } catch (switchErr) {
+          if (switchErr.code === 4902) {
+            await eth.request({
+              method: "wallet_addEthereumChain",
+              params: [{
+                chainId: BSC_CHAIN_ID_HEX,
+                chainName: "BNB Smart Chain",
+                nativeCurrency: { name: "BNB", symbol: "BNB", decimals: 18 },
+                rpcUrls: ["https://bsc-dataseed1.binance.org/"],
+                blockExplorerUrls: ["https://bscscan.com"]
+              }]
+            });
+          } else {
+            throw switchErr;
+          }
+        }
+      }
+      return eth;
+    }
 
-  let accounts = await eth.request({ method: "eth_requestAccounts" }).catch(() => []);
-  if (!accounts || accounts.length === 0) {
-    // Force MetaMask to pop up the account selection prompt
-    await eth.request({
-      method: "wallet_requestPermissions",
-      params: [{ eth_accounts: {} }]
-    });
-    accounts = await eth.request({ method: "eth_accounts" });
-  }
+    async function connectWallet() {
+      const eth = await ensureBscNetwork();
 
-  if (!accounts || accounts.length === 0) {
-    throw new Error("No account shared. Unlock MetaMask, select Account 1, and approve the site connection.");
-  }
+      let accounts = await eth.request({ method: "eth_requestAccounts" }).catch(() => []);
+      if (!accounts || accounts.length === 0) {
+        await eth.request({
+          method: "wallet_requestPermissions",
+          params: [{ eth_accounts: {} }]
+        });
+        accounts = await eth.request({ method: "eth_accounts" });
+      }
 
-  connectedAccount = ethers.getAddress(accounts[0]);
-  document.getElementById("walletShort").textContent = shortenAddr(connectedAccount);
-  document.getElementById("walletBadge").style.display = "inline-flex";
-  document.getElementById("connectBtn").textContent = "Wallet Connected";
-  if (!walletInput.value.trim()) {
-    walletInput.value = connectedAccount;
-  }
-  return connectedAccount;
-}
+      if (!accounts || accounts.length === 0) {
+        throw new Error("No account shared. Unlock MetaMask, select your account, and approve the site connection.");
+      }
 
-async function getSigner() {
-  const eth = await ensureBscNetwork();
-  if (!connectedAccount) {
-    await connectWallet();
-  }
-  const browserProvider = new ethers.BrowserProvider(eth);
-  return await browserProvider.getSigner();
-}
+      connectedAccount = ethers.getAddress(accounts[0]);
+      document.getElementById("walletShort").textContent = shortenAddr(connectedAccount);
+      document.getElementById("walletBadge").style.display = "inline-flex";
+      document.getElementById("connectBtn").textContent = "Wallet Connected";
+      if (!walletInput.value.trim()) {
+        walletInput.value = connectedAccount;
+      }
+      return connectedAccount;
+    }
+
+    async function getSigner() {
+      const eth = await ensureBscNetwork();
+      if (!connectedAccount) {
+        await connectWallet();
+      }
+      const browserProvider = new ethers.BrowserProvider(eth);
+      return await browserProvider.getSigner();
+    }
 
     async function cancelOrder(collection, tokenId, btn, rowEl, statusDiv) {
       btn.disabled = true;
@@ -835,9 +967,10 @@ async function getSigner() {
     async function rpcEthCall(to, data, onProgress) {
       if (window.ethereum) {
         try {
-          const chainId = await window.ethereum.request({ method: "eth_chainId" });
+          const eth = getInjectedProvider();
+          const chainId = await eth.request({ method: "eth_chainId" });
           if (chainId === BSC_CHAIN_ID_HEX) {
-            return await window.ethereum.request({
+            return await eth.request({
               method: "eth_call",
               params: [{ to, data }, "latest"]
             });
@@ -1065,14 +1198,6 @@ async function getSigner() {
         .replace(/"/g, "&quot;");
     }
 
-    function copyText(text, btn) {
-      navigator.clipboard.writeText(text).then(() => {
-        const orig = btn.textContent;
-        btn.textContent = "Copied!";
-        setTimeout(() => { btn.textContent = orig; }, 1200);
-      });
-    }
-
     const walletInput = document.getElementById("walletInput");
     const searchBtn = document.getElementById("searchBtn");
     const connectBtn = document.getElementById("connectBtn");
@@ -1167,8 +1292,8 @@ async function getSigner() {
           `;
 
           const copyBtns = tr.querySelectorAll(".copy-btn");
-          copyBtns[0].addEventListener("click", () => copyText(item.collection, copyBtns[0]));
-          copyBtns[1].addEventListener("click", () => copyText(item.tokenId, copyBtns[1]));
+          copyBtns[0].addEventListener("click", () => window.copyText(item.collection, copyBtns[0]));
+          copyBtns[1].addEventListener("click", () => window.copyText(item.tokenId, copyBtns[1]));
 
           const cancelBtn = tr.querySelector(".cancel-btn");
           const txStatus = tr.querySelector(".tx-status");
