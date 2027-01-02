@@ -15,6 +15,7 @@ export default function App() {
           <Route path="/market" element={<Marketplace />} />
         </Routes>
       </HashRouter>
+      <Footer />
     </WalletProvider>
     
   );
