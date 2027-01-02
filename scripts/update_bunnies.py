@@ -16,8 +16,8 @@ RPC_URL = os.environ.get("BSC_RPC_URL", "https://bsc-dataseed1.binance.org/").st
 DB_PATH = os.path.join("public", "data", "bunnies.sqlite")
 
 DEFAULT_START_BLOCK = int(os.environ.get("START_BLOCK", "4960000"))
-INITIAL_CHUNK_SIZE = int(os.environ.get("CHUNK_SIZE", "2000"))
-MIN_CHUNK_SIZE = 200
+INITIAL_CHUNK_SIZE = int(os.environ.get("CHUNK_SIZE", "100"))
+MIN_CHUNK_SIZE = 100
 MAX_RETRIES = 6
 
 ZERO_ADDR = "0x0000000000000000000000000000000000000000"
@@ -45,7 +45,11 @@ def rpc_call(method, params, retries=MAX_RETRIES):
                 delay = min(delay * 2, 15.0)
                 continue
 
+            if resp.status_code == 400:
+                print(f"  [HTTP 400] {resp.text[:200]}")
+                raise RuntimeError(f"RPC_LIMIT:HTTP 400 {resp.text}")
             resp.raise_for_status()
+
             data = resp.json()
 
             if "error" in data:
