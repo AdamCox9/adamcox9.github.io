@@ -1,7 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useWallet } from '../context/WalletContext';
-import { CONTRACTS } from '../config/contracts';
 
 const DB_URL = '/data/bunnies.sqlite';
 const SQL_WASM_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3';
@@ -295,9 +294,6 @@ export default function Leaderboard() {
         </div>
       )}
 
-      <footer className="page-footer">
-        lolbunny.fun &bull; Contract: <span className="mono">{CONTRACTS.PANCAKE_BUNNIES}</span> &bull; Powered by static SQLite + sql.js
-      </footer>
     </div>
   );
 }
